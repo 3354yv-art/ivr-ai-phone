@@ -19,6 +19,14 @@ export const VOICES = [
     ['Iapetus', 'שלמה'], ['Orus', 'יוסף'], ['Rasalgethi', 'שמואל'], ['Sadachbia', 'בנימין'], ['Sadaltager', 'אליהו'], ['Schedar', 'נתן'],
     ['Umbriel', 'מרדכי'], ['Zubenelgenubi', 'יהושע']].map(([v, n]) => ({ id: `he-IL-Chirp3-HD-${v}`, name: `קול ${n}` })),
 ];
+// קטגוריות קולות: לפי סוג הקול
+export const VOICE_CATS = [
+  { id: 'natural', name: 'קולות טבעיים במיוחד', test: (v) => /Chirp3-HD/.test(v.id) },
+  { id: 'clear', name: 'קולות ברורים', test: (v) => /Wavenet/.test(v.id) },
+  { id: 'simple', name: 'קולות פשוטים', test: (v) => /Standard/.test(v.id) || v.id === 'yemot' },
+];
+export const catOf = (v) => VOICE_CATS.find((c) => c.test(v)) || VOICE_CATS[2];
+export const voicesIn = (catId) => VOICES.filter((v) => catOf(v).id === catId);
 export const DEFAULT_VOICE = 'he-IL-Wavenet-D';
 export const RATES = { slow: 0.85, normal: 1.0, fast: 1.2 };
 export const googleVoiceOn = () => !!cfg.googleCloudKey && !cfg.mock;

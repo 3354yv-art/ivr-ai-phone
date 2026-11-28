@@ -17,7 +17,7 @@ import { sendLoginEmail } from './notify.js';
 import { addPoolRoutes, allKeys, isDonor } from './pool.js';
 import { withCaller } from './ctx.js';
 import * as gscript from './gscript.js';
-import { voiceFile, googleVoiceOn, DEFAULT_VOICE, RATES, VOICES } from './voice.js';
+import { voiceFile, googleVoiceOn, DEFAULT_VOICE, RATES, VOICES, VOICE_CATS, voicesIn, catOf } from './voice.js';
 import { getSetting, setSetting as setLineSetting, addRule, listRules, removeRule } from './rules.js';
 import { addMyRoutes } from './my.js';
 import { addHomeRoutes } from './home.js';
@@ -293,12 +293,15 @@ async function chatMode(call, opts = {}) {
       else {
         const named = vs.find((x) => qq.includes(x.name.replace(/^קול /, '')));
         const cur = users.getSettings(call.phone).voice || DEFAULT_VOICE;
-        const next = named || vs[(vs.findIndex((x) => x.id === cur) + 1) % vs.length];
+        // "תחליף קול טבעי" / "ברור" / "פשוט": מסתובבים רק בתוך הקטגוריה
+        const wantCat = /טבעי/.test(qq) ? 'natural' : /ברור/.test(qq) ? 'clear' : /פשוט/.test(qq) ? 'simple' : null;
+        const pool = wantCat ? vs.filter((x) => catOf(x).id === wantCat) : vs;
+        const next = named || pool[(pool.findIndex((x) => x.id === cur) + 1) % pool.length] || vs[0];
         users.setSetting(call.phone, 'voice', next.id);
-        cmd = `עברתי ל${next.name}. ככה אני נשמע עכשיו. אפשר לומר שוב תחליף קול`;
+        cmd = `עברתי ל${next.name}, מה${catOf(next).name}. ככה אני נשמע עכשיו. אפשר לומר שוב תחליף קול`;
       }
     } else if (/^(איזה|אילו) קולות( יש)?$/.test(qq)) {
-      cmd = googleVoiceOn() ? `יש ${VOICES.length} קולות: ${VOICES.map((x) => x.name).join(', ')}. כדי לעבור, אמרו תחליף קול` : 'בקו יש כרגע קול אחד';
+      cmd = googleVoiceOn() ? `יש ${VOICES.length} קולות, בשלוש קטגוריות. ${VOICE_CATS.map((c) => `${c.name}: ${voicesIn(c.id).map((x) => x.name).join(', ')}`).join('. ')}. כדי לעבור, אמרו למשל תחליף קול טבעי, או תחליף קול לדוד` : 'בקו יש כרגע קול אחד';
     } else if (/^(עזרה|מה אתה יודע לעשות|מה אפשר לעשות|מה אפשר לבקש|מה אתה יכול לעשות)$/.test(qq)) {
       cmd = 'אפשר לשאול אותי כל שאלה, לבקש שאחפש משהו, ואחר כך לומר תיכנס לשם. אפשר לבקש מייל, יומן, משימות, אנשי קשר וקבצים מהדרייב, להיכנס למתמחים טופ, ולבקש שאזכור משהו, ולומר תחליף קול. באמצע הקראה, הקשה על מקש עוצרת אותי ואפשר לדבר. אפשר גם לומר תדבר לאט, תדבר מהר, תחזור על זה, היסטוריה, או תפריט';
     } else if (/^(תענה|תדבר)? ?(בקצרה|קצר|יותר קצר|תקצר)( מעכשיו| תמיד)?$/.test(qq)) {
@@ -1190,7 +1193,10 @@ async function settingsMode(call) {
         await speak(call, 'בחירת קולות עדיין לא הופעלה בקו. המנהל צריך להגדיר מפתח של גוגל קלאוד');
         continue;
       }
-      const vs = VOICES;
+      const cn = await ask(call, `${VOICE_CATS.map((c, i) => `ל${c.name}, ${i + 1}`).join('. ')}. לחזרה, 0`, [0, ...VOICE_CATS.map((_, i) => i + 1)], { sec_wait: 8, allow_empty: true, empty_val: '0' });
+      const cat = VOICE_CATS[Number(cn) - 1];
+      if (!cat) continue;
+      const vs = voicesIn(cat.id);
       const n = await call.read([await say(call, `${vs.map((x, i) => `ל${x.name}, ${i + 1}`).join('. ')}. הקישו את המספר וסולמית. לחזרה, 0 וסולמית`)], 'tap', { max_digits: 2, min_digits: 1, sec_wait: 10, allow_empty: true, empty_val: '0' });
       const pick = vs[Number(n) - 1];
       if (pick) {
