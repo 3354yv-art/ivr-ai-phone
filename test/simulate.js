@@ -265,6 +265,8 @@ check('התאמה אישית: נשמר מהאיזור האישי ומ"תזכור
   check('תשובות מיידיות: שעה ויום', said(QA.transcript, 'השעה') && said(QA.transcript, 'היום יום'));
   const QC = await drive('callQc', ['1', 'תדבר לאט', 'עזרה', 'תדבר בקצב רגיל', 'די', '0']);
   check('פקודות מהירות: מהירות דיבור ועזרה', said(QC.transcript, 'אדבר לאט') && said(QC.transcript, 'חזרתי לקצב רגיל'));
+  const QV = await drive('callQv', ['1', 'איזה קולות יש', 'תחליף קול', 'די', '0']);
+  check('קולות: רשימה והחלפה בקול', (said(QV.transcript, 'קולות') || said(QV.transcript, 'קול אחד')) && (said(QV.transcript, 'עברתי ל') || said(QV.transcript, 'לא הופעלה')));
   // פקודות קוליות על שירותי גוגל דרך הפעולה הכללית api
   globalThis.__gscript = (action, args) => {
     if (action !== 'api') return undefined;

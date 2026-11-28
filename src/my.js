@@ -9,7 +9,7 @@ import { verifyAccount } from './mail.js';
 import { Forum, FORUMS, dropForum } from './nodebb.js';
 import { isDonor } from './pool.js';
 import { historyFor, roleOf } from './admin.js';
-import { VOICES, googleVoiceOn } from './voice.js';
+import { VOICES, googleVoiceOn, voiceSample } from './voice.js';
 import * as gs from './gscript.js';
 
 const esc = (x) => String(x ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -129,7 +129,7 @@ ${(() => {
 <form method="post" action="/my/password"><input name="pw" type="password" minlength="6" autocomplete="new-password" placeholder="סיסמה חדשה (לפחות 6 תווים)" required style="width:100%"><input name="pw2" type="password" minlength="6" autocomplete="new-password" placeholder="שוב את אותה סיסמה" required style="width:100%"><button>שמור סיסמה</button></form>
 ${users.hasWebPassword(phone) ? '<form method="post" action="/my/password/off"><button class="gray">בטל סיסמה קבועה</button></form>' : ''}</div>
 <div class="card"><h2>הגדרות</h2><form method="post" action="/my/settings">
-${googleVoiceOn() ? `<p>קול העוזר: <select name="voice">${VOICES.map((x) => `<option value="${x.id}" ${((u.settings || {}).voice || '') === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></p>
+${googleVoiceOn() ? `<p>קול העוזר: <select name="voice">${VOICES.map((x) => `<option value="${x.id}" ${((u.settings || {}).voice || '') === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select> <button type="button" class="gray" onclick="var v=this.previousElementSibling.value;if(v==='yemot'){alert('לקול הרגיל אין דוגמה');return}new Audio('/my/voice-sample?v='+encodeURIComponent(v)).play()">השמע דוגמה</button></p>
 <p>מהירות דיבור: <select name="speed">${[['slow', 'איטי'], ['normal', 'רגיל'], ['fast', 'מהיר']].map(([k, n]) => `<option value="${k}" ${((u.settings || {}).speed || 'normal') === k ? 'selected' : ''}>${n}</option>`).join('')}</select></p>` : '<p class="note">בחירת קולות תופעל כשהמנהל יגדיר מפתח של גוגל קלאוד.</p>'}
 <p><label><input type="checkbox" name="alwaysSearch" value="1" ${(u.settings || {}).alwaysSearch !== false ? 'checked' : ''}> העוזר יחפש ברשת בכל שאלה (מדויק יותר, קצת יותר איטי)</label></p>
 <p>אורך התשובות: <select name="length">${[['short', 'קצרות'], ['medium', 'בינוניות'], ['long', 'מפורטות']].map(([k, n]) => `<option value="${k}" ${((u.settings || {}).length || 'medium') === k ? 'selected' : ''}>${n}</option>`).join('')}</select></p><button>שמור הגדרות</button></form></div>
@@ -268,6 +268,13 @@ ${isDonor(phone) ? '' : `<div class="card"><h2>תומכי הקו</h2><p>מי ש�
     if (!p) return;
     users.clearWebPassword(p);
     back(res, 'הסיסמה הקבועה בוטלה');
+  });
+  app.get('/my/voice-sample', async (req, res) => {
+    const p = need(req, res);
+    if (!p) return;
+    const wav = await voiceSample(String(req.query.v || ''));
+    if (!wav) return res.status(404).send('אין דוגמה לקול הזה');
+    res.set('content-type', 'audio/wav').set('cache-control', 'private, max-age=86400').send(wav);
   });
   app.post('/my/settings', (req, res) => {
     const p = need(req, res);

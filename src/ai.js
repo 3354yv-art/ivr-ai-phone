@@ -45,6 +45,7 @@ const ACTIONS = ` אתה גם יכול לבצע פעולות בשביל המתק
 @@{"action":"youtube_mine","what":"playlists|subscriptions"} - כשביקש לשמוע את רשימות ההשמעה או הערוצים שהוא עוקב אחריהם ביוטיוב
 @@{"action":"settings"} - כשביקש לשנות קול, מהירות או אורך תשובות
 @@{"action":"menu"} - כשביקש לחזור לתפריט, לצאת, או סיים ("די", "תודה, זהו", "ביי")
+דוגמאות: "תחפש מתמחים טופ" -> @@{"action":"search","query":"מתמחים טופ","enter":false}. "תחפש לי את מתמחים טופ ותיכנס לשם" -> @@{"action":"search","query":"מתמחים טופ","enter":true}. "מה יש לי מחר" -> calendar עם התאריך של מחר. "תזכיר לי לקנות חלב" -> add_task. "תזכור שאני אוהב תשובות קצרות" -> remember. "כמה זה חמישה עשר אחוז משמונים" -> תשובה רגילה: שתים עשרה.
 בכל מקרה אחר ענה כרגיל, בלי @@.`;
 
 const nowLine = () => ` עכשיו ${new Date().toLocaleString('he-IL', { timeZone: 'Asia/Jerusalem', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' })} (שעון ישראל).`;

@@ -287,8 +287,20 @@ async function chatMode(call, opts = {}) {
     } else if (/^(תדבר|דבר)? ?(במהירות|בקצב) רגיל[הא]?$/.test(qq)) {
       users.setSetting(call.phone, 'speed', 'normal');
       cmd = 'חזרתי לקצב רגיל';
+    } else if (/^(תחליף|החלף|תשנה|שנה) (את ה)?קול|^קול אחר$/.test(qq)) {
+      const vs = VOICES.filter((x) => x.id !== 'yemot');
+      if (!googleVoiceOn() || !vs.length) cmd = 'החלפת קולות עדיין לא הופעלה בקו';
+      else {
+        const named = vs.find((x) => qq.includes(x.name.replace(/^קול /, '')));
+        const cur = users.getSettings(call.phone).voice || DEFAULT_VOICE;
+        const next = named || vs[(vs.findIndex((x) => x.id === cur) + 1) % vs.length];
+        users.setSetting(call.phone, 'voice', next.id);
+        cmd = `עברתי ל${next.name}. ככה אני נשמע עכשיו. אפשר לומר שוב תחליף קול`;
+      }
+    } else if (/^(איזה|אילו) קולות( יש)?$/.test(qq)) {
+      cmd = googleVoiceOn() ? `יש ${VOICES.length} קולות: ${VOICES.map((x) => x.name).join(', ')}. כדי לעבור, אמרו תחליף קול` : 'בקו יש כרגע קול אחד';
     } else if (/^(עזרה|מה אתה יודע לעשות|מה אפשר לעשות|מה אפשר לבקש|מה אתה יכול לעשות)$/.test(qq)) {
-      cmd = 'אפשר לשאול אותי כל שאלה, לבקש שאחפש משהו, ואחר כך לומר תיכנס לשם. אפשר לבקש מייל, יומן, משימות, אנשי קשר וקבצים מהדרייב, להיכנס למתמחים טופ, ולבקש שאזכור משהו. באמצע הקראה, הקשה על מקש עוצרת אותי ואפשר לדבר. אפשר גם לומר תדבר לאט, תדבר מהר, תחזור על זה, היסטוריה, או תפריט';
+      cmd = 'אפשר לשאול אותי כל שאלה, לבקש שאחפש משהו, ואחר כך לומר תיכנס לשם. אפשר לבקש מייל, יומן, משימות, אנשי קשר וקבצים מהדרייב, להיכנס למתמחים טופ, ולבקש שאזכור משהו, ולומר תחליף קול. באמצע הקראה, הקשה על מקש עוצרת אותי ואפשר לדבר. אפשר גם לומר תדבר לאט, תדבר מהר, תחזור על זה, היסטוריה, או תפריט';
     } else if (/^(תענה|תדבר)? ?(בקצרה|קצר|יותר קצר|תקצר)( מעכשיו| תמיד)?$/.test(qq)) {
       users.addPref(call.phone, 'מעדיף תשובות קצרות מאוד, משפט או שניים');
       cmd = 'בסדר, מעכשיו אענה בקצרה';
@@ -1179,7 +1191,7 @@ async function settingsMode(call) {
         continue;
       }
       const vs = VOICES;
-      const n = await ask(call, `${vs.map((x, i) => `ל${x.name}, ${i + 1}`).join('. ')}. לחזרה, 0`, [0, ...vs.map((_, i) => i + 1)], { sec_wait: 8, allow_empty: true, empty_val: '0' });
+      const n = await call.read([await say(call, `${vs.map((x, i) => `ל${x.name}, ${i + 1}`).join('. ')}. הקישו את המספר וסולמית. לחזרה, 0 וסולמית`)], 'tap', { max_digits: 2, min_digits: 1, sec_wait: 10, allow_empty: true, empty_val: '0' });
       const pick = vs[Number(n) - 1];
       if (pick) {
         users.setSetting(call.phone, 'voice', pick.id);

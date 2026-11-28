@@ -13,6 +13,11 @@ export const VOICES = [
   { id: 'he-IL-Chirp3-HD-Charon', name: 'קול גברי טבעי במיוחד' },
   { id: 'he-IL-Chirp3-HD-Puck', name: 'קול גברי צעיר' },
   { id: 'he-IL-Standard-D', name: 'קול גברי פשוט' },
+  { id: 'he-IL-Standard-B', name: 'קול גברי רגוע' },
+  // קולות טבעיים נוספים (Chirp3 HD), בשמות פשוטים כדי שיהיה קל לבקש אותם בקול
+  ...[['Achird', 'אברהם'], ['Algenib', 'יצחק'], ['Algieba', 'יעקב'], ['Alnilam', 'משה'], ['Enceladus', 'אהרן'], ['Fenrir', 'דוד'],
+    ['Iapetus', 'שלמה'], ['Orus', 'יוסף'], ['Rasalgethi', 'שמואל'], ['Sadachbia', 'בנימין'], ['Sadaltager', 'אליהו'], ['Schedar', 'נתן'],
+    ['Umbriel', 'מרדכי'], ['Zubenelgenubi', 'יהושע']].map(([v, n]) => ({ id: `he-IL-Chirp3-HD-${v}`, name: `קול ${n}` })),
 ];
 export const DEFAULT_VOICE = 'he-IL-Wavenet-D';
 export const RATES = { slow: 0.85, normal: 1.0, fast: 1.2 };
@@ -54,7 +59,7 @@ export const ttsUsage = () => readUsage();
 const cache = new Map(); // hash -> path בימות
 const pending = new Map();
 
-async function synth(text, voice, rate) {
+export async function synth(text, voice, rate) {
   if (!chargeTts(voice, text.length)) throw new Error('quota-guard: monthly TTS limit reached');
   const body = {
     input: { text },
@@ -108,4 +113,12 @@ export async function voiceFile(text, voice, rate, token) {
     console.warn('קול גוגל נכשל:', e.message);
     return null;
   }
+}
+
+// דוגמה קצרה של קול, להשמעה באתר
+const samples = new Map();
+export async function voiceSample(voice) {
+  if (!googleVoiceOn() || !VOICES.some((x) => x.id === voice) || voice === 'yemot') return null;
+  if (!samples.has(voice)) samples.set(voice, synth('שלום, ככה אני נשמע. במה אפשר לעזור?', voice, 1).catch(() => (samples.delete(voice), null)));
+  return samples.get(voice);
 }
