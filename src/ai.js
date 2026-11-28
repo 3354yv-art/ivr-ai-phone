@@ -41,6 +41,9 @@ const ACTIONS = ` אתה גם יכול לבצע פעולות בשביל המתק
 @@{"action":"contacts","query":"שם"} - כשביקש מספר טלפון של איש קשר מהחשבון שלו
 @@{"action":"tasks"} - כשביקש לשמוע את רשימת המשימות שלו
 @@{"action":"add_task","title":"..."} - כשביקש להוסיף משימה
+@@{"action":"done_task","title":"..."} - כשאמר שסיים משימה או ביקש לסמן משימה כבוצעה או למחוק משימה
+@@{"action":"add_contact","name":"...","phone":"ספרות בלבד"} - כשביקש לשמור איש קשר חדש עם מספר טלפון
+@@{"action":"read_sheet","query":"שם הגיליון"} - כשביקש לשמוע מה כתוב בגיליון (Google Sheets) מסוים שלו
 @@{"action":"files","kind":"slides|forms|sheets|docs","query":"חלק משם, או ריק"} - כשביקש לשמוע אילו מצגות, טפסים, גיליונות או מסמכים יש לו (לפי סוג, אפשר עם שם)
 @@{"action":"youtube_mine","what":"playlists|subscriptions"} - כשביקש לשמוע את רשימות ההשמעה או הערוצים שהוא עוקב אחריהם ביוטיוב
 @@{"action":"settings"} - כשביקש לשנות קול, מהירות או אורך תשובות
@@ -62,6 +65,12 @@ export async function chat(history, userText, persona = '', withActions = false,
       if (/מתמחים/.test(c)) return { action: 'forum' };
       const at = c.match(/^תוסיף משימה\s*(.+)/);
       if (at) return { action: 'add_task', title: at[1].trim() };
+      const dt = c.match(/^סיימתי את המשימה\s*(.+)/);
+      if (dt) return { action: 'done_task', title: dt[1].trim() };
+      const ac = c.match(/^תשמור איש קשר\s*(\S+)\s*([\d-]+)/);
+      if (ac) return { action: 'add_contact', name: ac[1], phone: ac[2] };
+      const rs = c.match(/^תקריא את הגיליון\s*(.+)/);
+      if (rs) return { action: 'read_sheet', query: rs[1].trim() };
       if (/משימות/.test(c)) return { action: 'tasks' };
       const ct = c.match(/המספר של\s*(.+)/);
       if (ct) return { action: 'contacts', query: ct[1].trim() };

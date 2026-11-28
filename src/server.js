@@ -398,6 +398,9 @@ async function chatMode(call, opts = {}) {
       case 'contacts':
       case 'tasks':
       case 'add_task':
+      case 'done_task':
+      case 'add_contact':
+      case 'read_sheet':
       case 'files':
       case 'youtube_mine': {
         const g = users.getGScript(call.phone);
@@ -436,6 +439,36 @@ async function chatMode(call, opts = {}) {
           } else if (r.action === 'add_task') {
             await waitFor(call, gscript.api(g, 'post', 'https://tasks.googleapis.com/tasks/v1/lists/@default/tasks', { title: String(r.title || '').slice(0, 200) }));
             answer = 'הוספתי את המשימה';
+          } else if (r.action === 'done_task') {
+            const x = await waitFor(call, gscript.api(g, 'get', 'https://tasks.googleapis.com/tasks/v1/lists/@default/tasks?showCompleted=false&maxResults=50'));
+            const want = String(r.title || '').trim();
+            const t = (x.data?.items || []).find((i) => i.title && (i.title.includes(want) || want.includes(i.title)));
+            if (!t) answer = `לא מצאתי משימה בשם ${want}`;
+            else {
+              await waitFor(call, gscript.api(g, 'patch', `https://tasks.googleapis.com/tasks/v1/lists/@default/tasks/${encodeURIComponent(t.id)}`, { status: 'completed' }));
+              answer = `סימנתי שהמשימה ${t.title} בוצעה. כל הכבוד`;
+            }
+          } else if (r.action === 'add_contact') {
+            const num = String(r.phone || '').replace(/[^\d+]/g, '');
+            if (!r.name || num.length < 7) answer = 'כדי לשמור איש קשר צריך שם ומספר טלפון';
+            else {
+              const ok = await ask(call, `לשמור את ${r.name}, במספר ${num.split('').join(' ')}? לאישור הקישו 1, לביטול 2`, [1, 2]);
+              if (ok === '1') {
+                await waitFor(call, gscript.api(g, 'post', 'https://people.googleapis.com/v1/people:createContact', { names: [{ givenName: String(r.name).slice(0, 80) }], phoneNumbers: [{ value: num }] }));
+                answer = `שמרתי את ${r.name} באנשי הקשר`;
+              } else answer = 'בוטל';
+            }
+          } else if (r.action === 'read_sheet') {
+            const nm = String(r.query || '').replace(/['\\]/g, '').slice(0, 60);
+            const fq = `mimeType='application/vnd.google-apps.spreadsheet' and trashed=false${nm ? ` and name contains '${nm}'` : ''}`;
+            const f = await waitFor(call, gscript.api(g, 'get', 'https://www.googleapis.com/drive/v3/files?pageSize=1&orderBy=modifiedTime%20desc&fields=files(id,name)&q=' + encodeURIComponent(fq)));
+            const file = f.data?.files?.[0];
+            if (!file) answer = 'לא מצאתי גיליון כזה';
+            else {
+              const v = await waitFor(call, gscript.api(g, 'get', `https://sheets.googleapis.com/v4/spreadsheets/${file.id}/values/A1:H25`));
+              const rows = (v.data?.values || []).filter((row) => row.some((c) => String(c).trim()));
+              answer = rows.length ? `הגיליון ${file.name}. ${rows.slice(0, 15).map((row) => row.filter((c) => String(c).trim()).join(', ')).join('. ')}${rows.length > 15 ? '. ויש עוד שורות' : ''}` : `הגיליון ${file.name} ריק`;
+            }
           } else if (r.action === 'add_event') {
             const ok = await ask(call, `לקבוע ביומן: ${r.title}, ב-${new Date(r.start).toLocaleString('he-IL', { timeZone: 'Asia/Jerusalem', weekday: 'long', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })}? לאישור הקישו 1, לביטול 2`, [1, 2], { sec_wait: 8, allow_empty: true, empty_val: '2' });
             if (ok === '1') {

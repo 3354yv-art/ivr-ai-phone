@@ -271,13 +271,17 @@ check('התאמה אישית: נשמר מהאיזור האישי ומ"תזכור
   globalThis.__gscript = (action, args) => {
     if (action !== 'api') return undefined;
     const u = String(args.url);
-    if (u.includes('/tasks/v1/')) return { status: 200, data: args.method === 'post' ? {} : { items: [{ title: 'לקנות חלב' }] } };
+    if (u.includes('/tasks/v1/')) return { status: 200, data: args.method === 'get' ? { items: [{ id: 't1', title: 'לקנות חלב' }] } : {} };
+    if (u.includes('sheets.googleapis.com')) return { status: 200, data: { values: [['שם', 'סכום'], ['חשמל', '300']] } };
+    if (u.includes('/drive/v3/files') && decodeURIComponent(u).includes('spreadsheet')) return { status: 200, data: { files: [{ id: 's1', name: 'הוצאות' }] } };
     if (u.includes('/drive/v3/files')) return { status: 200, data: { files: [{ name: 'מצגת חגים' }] } };
     if (u.includes('people.googleapis.com')) return { status: 200, data: { results: [{ person: { names: [{ displayName: 'דוד כהן' }], phoneNumbers: [{ value: '050-123-4567' }] } }] } };
     if (u.includes('/youtube/v3/playlists')) return { status: 200, data: { items: [{ snippet: { title: 'שיעורים' } }] } };
     return { status: 404, data: {} };
   };
   const GV = await drive('callGv', ['1', 'מה ברשימת המשימות שלי', 'תוסיף משימה לקנות חלב', 'אילו מצגות יש לי', 'מה המספר של דוד', 'אילו רשימות השמעה יש לי', 'די', '0']);
+  const GW = await drive('callGw', ['1', 'סיימתי את המשימה לקנות חלב', 'תקריא את הגיליון הוצאות', 'די', '0']);
+  check('גוגל בקול: סימון משימה וקריאת גיליון', said(GW.transcript, 'בוצעה') && said(GW.transcript, 'חשמל'));
   check('גוגל בקול: משימות, מצגות, אנשי קשר ויוטיוב', said(GV.transcript, 'לקנות חלב') && said(GV.transcript, 'הוספתי את המשימה') && said(GV.transcript, 'מצגת חגים') && said(GV.transcript, 'דוד כהן') && said(GV.transcript, 'שיעורים'));
   us.removeGScript('0501234567');
   check('סקריפט גוגל: ניתוק', !us.getGScript('0501234567'));
