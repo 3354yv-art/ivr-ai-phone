@@ -33,7 +33,10 @@ const ACTIONS = ` אתה גם יכול לבצע פעולות בשביל המתק
 @@{"action":"search","query":"...","enter":false} - (enter:true רק אם ביקש במפורש גם להיכנס לתוצאה, למשל "תחפש ותכנס לשם"; אחרת false, ואל תיכנס לשום אתר מעצמך) - כשביקש לחפש, כשהשאלה צריכה מידע עדכני (חדשות, מחירים, שעות פתיחה, מזג אוויר, אירועים), וגם בכל שאלה על אדם מסוים, מקום, ארגון, מוצר, אתר, ספר, שיר או אירוע, אלא אם אתה בטוח לגמרי בתשובה. לעולם אל תמציא פרטים על אנשים או דברים שאינך בטוח בהם - חפש
 @@{"action":"site","name":"שם האתר"} - כשביקש להיכנס לאתר
 @@{"action":"forum"} - רק כשביקש במפורש להיכנס לפורום מתמחים טופ, לקרוא בו, להגיב או לראות צ'אטים. "תחפש מתמחים טופ" זה חיפוש בלבד ולא כניסה
-@@{"action":"mail"} - כשביקש לשמוע או לשלוח מייל
+@@{"action":"mail"} - כשביקש לשמוע את המיילים החדשים שלו ("תקריא לי את המיילים", "יש לי מיילים?")
+@@{"action":"mail_open","index":מספר} - כשביקש לשמוע במלואו מייל מהרשימה שהקראת ("תקריא את השני", "מה כתוב במייל של דוד")
+@@{"action":"mail_reply","index":מספר,"text":"תוכן התשובה"} - כשביקש לענות על מייל מהרשימה, עם מה שאמר לכתוב
+@@{"action":"mail_send","to":"כתובת מייל","subject":"...","text":"..."} - כשביקש לשלוח מייל חדש לכתובת מסוימת
 @@{"action":"remember","text":"..."} - כשביקש שתזכור משהו עליו
 @@{"action":"calendar","date":"YYYY-MM-DD"} - כשביקש לדעת מה יש לו ביומן (היום, מחר, יום מסוים)
 @@{"action":"add_event","title":"...","start":"YYYY-MM-DDTHH:MM:00+02:00","end":"..."} - כשביקש לקבוע משהו ביומן
@@ -63,6 +66,11 @@ export async function chat(history, userText, persona = '', withActions = false,
       if (/^(די|יציאה|תפריט|ביי)/.test(c)) return { action: 'menu' };
       if (/^תחפש /.test(c)) return { action: 'search', query: c.slice(5) };
       if (/מתמחים/.test(c)) return { action: 'forum' };
+      if (/^תקריא לי את המיילים/.test(c)) return { action: 'mail' };
+      const mo = c.match(/^תקריא את המייל (\d)/);
+      if (mo) return { action: 'mail_open', index: Number(mo[1]) };
+      const mr = c.match(/^תענה למייל (\d) (.+)/);
+      if (mr) return { action: 'mail_reply', index: Number(mr[1]), text: mr[2] };
       const at = c.match(/^תוסיף משימה\s*(.+)/);
       if (at) return { action: 'add_task', title: at[1].trim() };
       const dt = c.match(/^סיימתי את המשימה\s*(.+)/);

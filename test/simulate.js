@@ -269,6 +269,8 @@ check('התאמה אישית: נשמר מהאיזור האישי ומ"תזכור
   check('קולות: רשימה והחלפה בקול', (said(QV.transcript, 'קולות') || said(QV.transcript, 'קול אחד')) && (said(QV.transcript, 'עברתי ל') || said(QV.transcript, 'לא הופעלה')));
   // פקודות קוליות על שירותי גוגל דרך הפעולה הכללית api
   globalThis.__gscript = (action, args) => {
+    if (action === 'unread') return [{ id: 'm1', from: 'דוד <d@x.com>', subject: 'פגישה מחר', text: 'נפגשים בשעה עשר' }, { id: 'm2', from: 'משה <m@x.com>', subject: 'שלום', text: 'מה נשמע' }];
+    if (action === 'reply' || action === 'markRead') return true;
     if (action !== 'api') return undefined;
     const u = String(args.url);
     if (u.includes('/tasks/v1/')) return { status: 200, data: args.method === 'get' ? { items: [{ id: 't1', title: 'לקנות חלב' }] } : {} };
@@ -282,6 +284,8 @@ check('התאמה אישית: נשמר מהאיזור האישי ומ"תזכור
   const GV = await drive('callGv', ['1', 'מה ברשימת המשימות שלי', 'תוסיף משימה לקנות חלב', 'אילו מצגות יש לי', 'מה המספר של דוד', 'אילו רשימות השמעה יש לי', 'די', '0']);
   const GW = await drive('callGw', ['1', 'סיימתי את המשימה לקנות חלב', 'תקריא את הגיליון הוצאות', 'די', '0']);
   check('גוגל בקול: סימון משימה וקריאת גיליון', said(GW.transcript, 'בוצעה') && said(GW.transcript, 'חשמל'));
+  const GM = await drive('callGm', ['1', 'תקריא לי את המיילים החדשים', 'תקריא את המייל 1', 'תענה למייל 1 אני אגיע', '1', 'די', '0']);
+  check('מיילים מתוך השיחה: הקראה, פתיחה ומענה', said(GM.transcript, 'פגישה מחר') && said(GM.transcript, 'נפגשים בשעה עשר') && said(GM.transcript, 'התשובה נשלחה'));
   check('גוגל בקול: משימות, מצגות, אנשי קשר ויוטיוב', said(GV.transcript, 'לקנות חלב') && said(GV.transcript, 'הוספתי את המשימה') && said(GV.transcript, 'מצגת חגים') && said(GV.transcript, 'דוד כהן') && said(GV.transcript, 'שיעורים'));
   us.removeGScript('0501234567');
   check('סקריפט גוגל: ניתוק', !us.getGScript('0501234567'));

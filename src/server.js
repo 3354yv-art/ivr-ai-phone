@@ -341,6 +341,7 @@ async function chatMode(call, opts = {}) {
     }
     const always = opts.forceSearch || users.getSettings(call.phone).alwaysSearch !== false;
     const r = await waitFor(call, ai.chat(history, q, persona(), true, always));
+    let privateAnswer = false;
     history.push({ role: 'user', text: q });
     let answer = '';
     switch (r.action) {
@@ -382,10 +383,62 @@ async function chatMode(call, opts = {}) {
         await forumMode(call, 'mitmachim.top');
         answer = 'חזרנו לשיחה. מה עוד?';
         break;
+      // מיילים ישר מתוך השיחה: מקריא את החדשים, פותח מייל מסוים, עונה או שולח חדש
       case 'mail':
-        await mailMode(call);
-        answer = 'חזרנו לשיחה. מה עוד?';
+      case 'mail_open':
+      case 'mail_reply':
+      case 'mail_send': {
+        const prov = providerFor(call);
+        if (!prov) {
+          await mailMode(call);
+          answer = 'חזרנו לשיחה. מה עוד?';
+          break;
+        }
+        privateAnswer = true;
+        try {
+          if (r.action === 'mail' || !call.mailList) call.mailList = await waitFor(call, prov.unread(8));
+          const list = call.mailList || [];
+          const pick = list[Math.max(0, Number(r.index || 1) - 1)];
+          if (r.action === 'mail') {
+            const snip = (t) => String(t || '').replace(/\s+/g, ' ').trim().slice(0, 140);
+            answer = list.length
+              ? `יש ${list.length} מיילים חדשים. ${list.map((m, i) => `${i + 1}, מאת ${m.from}, בנושא ${m.subject}. ${snip(m.text)}`).join('. ')}. אפשר לומר למשל תקריא את הראשון, או תענה לשני ש...`
+              : 'אין מיילים חדשים';
+          } else if (r.action === 'mail_open') {
+            if (!pick) answer = 'לא מצאתי את המייל הזה ברשימה';
+            else {
+              answer = `המייל מאת ${pick.from}, בנושא ${pick.subject}. ${pick.text || 'המייל ריק'}`;
+              prov.markRead(pick.uid).catch(() => {});
+            }
+          } else if (r.action === 'mail_reply') {
+            if (!pick || !r.text) answer = 'לא הבנתי על איזה מייל לענות או מה לכתוב';
+            else {
+              const ok = await ask(call, `לענות ל${pick.from}: ${r.text}. לשליחה הקישו 1, לביטול 2`, [1, 2], { sec_wait: 10 });
+              if (ok === '1') {
+                await waitFor(call, prov.sendReply(pick, r.text));
+                prov.markRead(pick.uid).catch(() => {});
+                answer = 'התשובה נשלחה';
+              } else answer = 'בוטל, לא נשלח';
+            }
+          } else {
+            const g = users.getGScript(call.phone);
+            const to = String(r.to || '').replace(/\s/g, '').toLowerCase();
+            if (!g) answer = 'שליחת מייל חדש עובדת רק עם חשבון גוגל מחובר';
+            else if (!/^[^@]+@[^@]+\.[a-z]{2,}$/.test(to)) answer = 'לא הבנתי את כתובת המייל. אפשר לומר אותה שוב, אות אחר אות';
+            else {
+              const ok = await ask(call, `לשלוח ל ${spellEmail(to)}, בנושא ${r.subject || 'בלי נושא'}: ${r.text}. לשליחה הקישו 1, לביטול 2`, [1, 2], { sec_wait: 10 });
+              if (ok === '1') {
+                await waitFor(call, gscript.call(g.url, g.secret, 'send', { to, subject: r.subject || '', body: r.text || '' }));
+                answer = 'המייל נשלח';
+              } else answer = 'בוטל, לא נשלח';
+            }
+          }
+        } catch (e) {
+          if (isControl(e)) throw e;
+          answer = `לא הצלחתי לגשת למייל: ${String(e.message).slice(0, 80)}`;
+        }
         break;
+      }
       case 'remember':
         if (call.phone && r.text) {
           users.addPref(call.phone, r.text);
@@ -497,11 +550,18 @@ async function chatMode(call, opts = {}) {
       default:
         answer = r.text || 'לא הבנתי, אפשר לומר במילים אחרות?';
     }
-    history.push({ role: 'model', text: answer });
+    history.push({ role: 'model', text: answer, ...(privateAnswer ? { priv: true } : {}) });
     if (history.length > (isDonor(call.phone) ? 40 : 20)) history.splice(0, 2);
-    users.saveLastChat(call.phone, history);
+    // תוכן מיילים לא נשמר בהיסטוריה הקבועה ולא נרשם לתיק
+    users.saveLastChat(call.phone, history.map((h) => (h.priv ? { role: h.role, text: '(הוקראו מיילים)' } : { role: h.role, text: h.text })));
     last = answer;
-    await sayThenListen(answer);
+    const nl = call.noLog;
+    if (privateAnswer) call.noLog = true;
+    try {
+      await sayThenListen(answer);
+    } finally {
+      call.noLog = nl;
+    }
   }
 }
 
