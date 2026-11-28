@@ -274,6 +274,8 @@ check('התאמה אישית: נשמר מהאיזור האישי ומ"תזכור
     if (action !== 'api') return undefined;
     const u = String(args.url);
     if (u.includes('/tasks/v1/')) return { status: 200, data: args.method === 'get' ? { items: [{ id: 't1', title: 'לקנות חלב' }] } : {} };
+    if (u.includes('gmail.googleapis.com') && u.includes('?maxResults')) return { status: 200, data: { messages: [{ id: 'g1' }] } };
+    if (u.includes('gmail.googleapis.com')) return { status: 200, data: { snippet: 'החשבונית מצורפת', payload: { headers: [{ name: 'From', value: 'חברת חשמל <a@b.com>' }, { name: 'Subject', value: 'חשבונית' }] } } };
     if (u.includes('sheets.googleapis.com')) return { status: 200, data: { values: [['שם', 'סכום'], ['חשמל', '300']] } };
     if (u.includes('/drive/v3/files') && decodeURIComponent(u).includes('spreadsheet')) return { status: 200, data: { files: [{ id: 's1', name: 'הוצאות' }] } };
     if (u.includes('/drive/v3/files')) return { status: 200, data: { files: [{ name: 'מצגת חגים' }] } };
@@ -286,6 +288,8 @@ check('התאמה אישית: נשמר מהאיזור האישי ומ"תזכור
   check('גוגל בקול: סימון משימה וקריאת גיליון', said(GW.transcript, 'בוצעה') && said(GW.transcript, 'חשמל'));
   const GM = await drive('callGm', ['1', 'תקריא לי את המיילים החדשים', 'תקריא את המייל 1', 'תענה למייל 1 אני אגיע', '1', 'די', '0']);
   check('מיילים מתוך השיחה: הקראה, פתיחה ומענה', said(GM.transcript, 'פגישה מחר') && said(GM.transcript, 'נפגשים בשעה עשר') && said(GM.transcript, 'התשובה נשלחה'));
+  const GS2 = await drive('callGs2', ['1', 'תחפש במיילים חשבונית', 'די', '0']);
+  check('חיפוש במיילים', said(GS2.transcript, 'חברת חשמל') && said(GS2.transcript, 'החשבונית מצורפת'));
   check('גוגל בקול: משימות, מצגות, אנשי קשר ויוטיוב', said(GV.transcript, 'לקנות חלב') && said(GV.transcript, 'הוספתי את המשימה') && said(GV.transcript, 'מצגת חגים') && said(GV.transcript, 'דוד כהן') && said(GV.transcript, 'שיעורים'));
   us.removeGScript('0501234567');
   check('סקריפט גוגל: ניתוק', !us.getGScript('0501234567'));

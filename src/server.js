@@ -196,6 +196,22 @@ async function historyMode(call) {
   }
 }
 
+// מזג אוויר מ-open-meteo (חינם, בלי מפתח). ברירת מחדל: ירושלים
+const WCODE = { 0: 'בהיר', 1: 'בהיר ברובו', 2: 'מעונן חלקית', 3: 'מעונן', 45: 'ערפל', 48: 'ערפל', 51: 'טפטוף קל', 53: 'טפטוף', 55: 'טפטוף חזק', 61: 'גשם קל', 63: 'גשם', 65: 'גשם חזק', 71: 'שלג קל', 73: 'שלג', 75: 'שלג כבד', 80: 'ממטרים קלים', 81: 'ממטרים', 82: 'ממטרים חזקים', 95: 'סופת רעמים', 96: 'סופת רעמים וברד', 99: 'סופת רעמים וברד' };
+async function weatherFor(city) {
+  let lat = 31.78, lon = 35.22, name = 'ירושלים';
+  if (city && !/^ירושלים$/.test(city)) {
+    const g = await fetch(`https://geocoding-api.open-meteo.com/v1/search?count=1&language=he&name=${encodeURIComponent(city)}`, { signal: AbortSignal.timeout(4000) }).then((r) => r.json()).catch(() => null);
+    const p = g?.results?.[0];
+    if (!p) return `לא מצאתי את ${city}`;
+    ({ latitude: lat, longitude: lon, name } = p);
+  }
+  const w = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code&timezone=Asia%2FJerusalem&forecast_days=2`, { signal: AbortSignal.timeout(5000) }).then((r) => r.json());
+  const c = w.current, d = w.daily;
+  const day = (i) => `${WCODE[d.weather_code[i]] || 'משתנה'}, בין ${Math.round(d.temperature_2m_min[i])} ל-${Math.round(d.temperature_2m_max[i])} מעלות${d.precipitation_probability_max[i] >= 30 ? `, סיכוי לגשם ${d.precipitation_probability_max[i]} אחוז` : ''}`;
+  return `ב${name} עכשיו ${Math.round(c.temperature_2m)} מעלות, ${WCODE[c.weather_code] || 'משתנה'}. היום ${day(0)}. מחר ${day(1)}`;
+}
+
 // זמני שבת (ירושלים והסביבה, הדלקה 40 דקות לפני השקיעה) מ-hebcal
 async function shabbatTimes() {
   const r = await fetch('https://www.hebcal.com/shabbat?cfg=json&latitude=31.78&longitude=35.22&tzid=Asia/Jerusalem&b=40&M=on&lg=he', { signal: AbortSignal.timeout(4000) });
@@ -308,6 +324,7 @@ async function chatMode(call, opts = {}) {
       users.addPref(call.phone, 'מעדיף תשובות קצרות מאוד, משפט או שניים');
       cmd = 'בסדר, מעכשיו אענה בקצרה';
     }
+    if (!cmd && /^(מה )?(מזג ה?אוויר|התחזית)( היום| עכשיו| מחר| בחוץ)?$/.test(qq)) cmd = await waitFor(call, weatherFor('').catch(() => null));
     if (!cmd && /(נכנסת|יוצאת|כניסת|יציאת|הדלקת נרות|זמני) ?(ה)?שבת|הדלקת נרות|מוצאי שבת|הבדלה/.test(qq)) cmd = await waitFor(call, shabbatTimes().catch(() => null));
     if (cmd) {
       last = cmd;
@@ -383,6 +400,39 @@ async function chatMode(call, opts = {}) {
         await forumMode(call, 'mitmachim.top');
         answer = 'חזרנו לשיחה. מה עוד?';
         break;
+      case 'weather':
+        try {
+          answer = await waitFor(call, weatherFor(String(r.city || '').trim()));
+        } catch (e) {
+          if (isControl(e)) throw e;
+          answer = 'לא הצלחתי לבדוק את מזג האוויר כרגע';
+        }
+        break;
+      case 'mail_search': {
+        const g = users.getGScript(call.phone);
+        if (!g) {
+          answer = 'חיפוש במיילים עובד עם חשבון גוגל מחובר. מחברים באיזור האישי באתר';
+          break;
+        }
+        privateAnswer = true;
+        try {
+          const base = 'https://gmail.googleapis.com/gmail/v1/users/me/messages';
+          const l = await waitFor(call, gscript.api(g, 'get', `${base}?maxResults=5&q=${encodeURIComponent(r.query || '')}`));
+          const ids = (l.data?.messages || []).map((m) => m.id);
+          const found = [];
+          for (const id of ids) {
+            const m = await waitFor(call, gscript.api(g, 'get', `${base}/${id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject`));
+            const h = (n) => (m.data?.payload?.headers || []).find((x) => x.name === n)?.value || '';
+            found.push({ uid: id, from: h('From').replace(/\s*<[^>]+>/, '').replace(/"/g, '') || 'לא ידוע', fromAddr: h('From'), subject: h('Subject') || 'בלי נושא', text: String(m.data?.snippet || '').replace(/&#39;/g, "'").replace(/&quot;/g, '"') });
+          }
+          call.mailList = found;
+          answer = found.length ? `מצאתי ${found.length} מיילים. ${found.map((m, i) => `${i + 1}, מאת ${m.from}, בנושא ${m.subject}. ${m.text.slice(0, 120)}`).join('. ')}` : 'לא מצאתי מיילים כאלה';
+        } catch (e) {
+          if (isControl(e)) throw e;
+          answer = `לא הצלחתי לחפש במיילים: ${String(e.message).slice(0, 80)}`;
+        }
+        break;
+      }
       // מיילים ישר מתוך השיחה: מקריא את החדשים, פותח מייל מסוים, עונה או שולח חדש
       case 'mail':
       case 'mail_open':

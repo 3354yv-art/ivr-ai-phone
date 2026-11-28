@@ -36,6 +36,8 @@ const ACTIONS = ` אתה גם יכול לבצע פעולות בשביל המתק
 @@{"action":"mail"} - כשביקש לשמוע את המיילים החדשים שלו ("תקריא לי את המיילים", "יש לי מיילים?")
 @@{"action":"mail_open","index":מספר} - כשביקש לשמוע במלואו מייל מהרשימה שהקראת ("תקריא את השני", "מה כתוב במייל של דוד")
 @@{"action":"mail_reply","index":מספר,"text":"תוכן התשובה"} - כשביקש לענות על מייל מהרשימה, עם מה שאמר לכתוב
+@@{"action":"mail_search","query":"מילות חיפוש בסגנון ג'ימייל, למשל from:דוד או נושא"} - כשביקש לחפש במיילים שלו (גם ישנים)
+@@{"action":"weather","city":"שם העיר בעברית, או ריק"} - כשביקש מזג אוויר או תחזית
 @@{"action":"mail_send","to":"כתובת מייל","subject":"...","text":"..."} - כשביקש לשלוח מייל חדש לכתובת מסוימת
 @@{"action":"remember","text":"..."} - כשביקש שתזכור משהו עליו
 @@{"action":"calendar","date":"YYYY-MM-DD"} - כשביקש לדעת מה יש לו ביומן (היום, מחר, יום מסוים)
@@ -64,9 +66,12 @@ export async function chat(history, userText, persona = '', withActions = false,
     if (withActions) {
       const c = String(userText);
       if (/^(די|יציאה|תפריט|ביי)/.test(c)) return { action: 'menu' };
+      const ms = c.match(/^תחפש במיילים\s*(.+)/);
+      if (ms) return { action: 'mail_search', query: ms[1] };
       if (/^תחפש /.test(c)) return { action: 'search', query: c.slice(5) };
       if (/מתמחים/.test(c)) return { action: 'forum' };
       if (/^תקריא לי את המיילים/.test(c)) return { action: 'mail' };
+      if (/מזג האוויר/.test(c)) return { action: 'weather', city: '' };
       const mo = c.match(/^תקריא את המייל (\d)/);
       if (mo) return { action: 'mail_open', index: Number(mo[1]) };
       const mr = c.match(/^תענה למייל (\d) (.+)/);
