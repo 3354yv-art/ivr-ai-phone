@@ -12,6 +12,7 @@ import * as web from './browser.js';
 import { forumFor, dropForum, isForumHost, probeForum, FORUMS, ago } from './nodebb.js';
 import * as mail from './mail.js';
 import * as gmail from './gmail.js';
+import { calc, zmanim, isZmanimQ, dafYomi, parsha, currency } from './extras.js';
 import * as users from './users.js';
 import { sendLoginEmail } from './notify.js';
 import { addPoolRoutes, allKeys, isDonor } from './pool.js';
@@ -322,13 +323,36 @@ async function chatMode(call, opts = {}) {
     } else if (/^(איזה|אילו) קולות( יש)?$/.test(qq)) {
       cmd = googleVoiceOn() ? `יש ${VOICES.length} קולות, בשלוש קטגוריות. ${VOICE_CATS.map((c) => `${c.name}: ${voicesIn(c.id).map((x) => x.name).join(', ')}`).join('. ')}. כדי לעבור, אמרו למשל תחליף קול טבעי, או תחליף קול לדוד` : 'בקו יש כרגע קול אחד';
     } else if (/^(עזרה|מה אתה יודע לעשות|מה אפשר לעשות|מה אפשר לבקש|מה אתה יכול לעשות)$/.test(qq)) {
-      cmd = 'אפשר לשאול אותי כל שאלה, לבקש שאחפש משהו, ואחר כך לומר תיכנס לשם. אפשר לבקש מייל, יומן, משימות, אנשי קשר וקבצים מהדרייב, להיכנס למתמחים טופ, ולבקש שאזכור משהו או אשכח אותו, ולומר תחליף קול. אפשר גם לנהל את החשבון בקול: מה מחובר אצלי, תנתק את גוגל, תקבע לי סיסמה לאתר, וקוד כניסה לאתר. באמצע הקראה, הקשה על מקש עוצרת אותי ואפשר לדבר. אפשר גם לומר תדבר לאט, תדבר מהר, תחזור על זה, היסטוריה, או תפריט';
+      cmd = 'אפשר לשאול אותי כל שאלה, לבקש שאחפש משהו, ואחר כך לומר תיכנס לשם. אפשר לבקש מייל, יומן, משימות, אנשי קשר וקבצים מהדרייב, להיכנס למתמחים טופ, ולבקש שאזכור משהו או אשכח אותו, ולומר תחליף קול. אפשר גם לחשב, לשמוע פרשת השבוע, דף יומי וזמני היום, לדעת שער דולר, ולנהל פתקים ורשימת קניות. אפשר גם לנהל את החשבון בקול: מה מחובר אצלי, תנתק את גוגל, תקבע לי סיסמה לאתר, וקוד כניסה לאתר. באמצע הקראה, הקשה על מקש עוצרת אותי ואפשר לדבר. אפשר גם לומר תדבר לאט, תדבר מהר, תחזור על זה, היסטוריה, או תפריט';
     } else if (/^(תענה|תדבר)? ?(בקצרה|קצר|יותר קצר|תקצר)( מעכשיו| תמיד)?$/.test(qq)) {
       users.addPref(call.phone, 'מעדיף תשובות קצרות מאוד, משפט או שניים');
       cmd = 'בסדר, מעכשיו אענה בקצרה';
     }
     if (!cmd && /^(מה )?(מזג ה?אוויר|התחזית)( היום| עכשיו| מחר| בחוץ)?$/.test(qq)) cmd = await waitFor(call, weatherFor('').catch(() => null));
     if (!cmd && /(נכנסת|יוצאת|כניסת|יציאת|הדלקת נרות|זמני) ?(ה)?שבת|הדלקת נרות|מוצאי שבת|הבדלה/.test(qq)) cmd = await waitFor(call, shabbatTimes().catch(() => null));
+    if (!cmd) {
+      const mathAns = calc(qq);
+      if (mathAns) cmd = mathAns;
+    }
+    if (!cmd && /^(מה )?(פרשת השבוע|הפרשה)( של השבוע)?$/.test(qq)) cmd = await waitFor(call, parsha().catch(() => null));
+    if (!cmd && /^(מה )?(הדף היומי|דף יומי)( היום)?$/.test(qq)) cmd = await waitFor(call, dafYomi().catch(() => null));
+    if (!cmd && isZmanimQ(qq)) cmd = await waitFor(call, zmanim(qq).catch(() => null));
+    if (!cmd && /^(כמה (שווה|שווים|זה)|מה השער|שער)/.test(qq)) cmd = await waitFor(call, currency(qq).catch(() => null));
+    if (!cmd && call.phone) {
+      let nm;
+      if ((nm = qq.match(/^(?:תרשום|תכתוב|תשמור)(?: לי)?(?: פתק)?(?: ש| ל)?\s+(.+)$/)) && !/רשימת קניות/.test(qq)) {
+        cmd = users.addNote(call.phone, nm[1]) ? `רשמתי פתק: ${nm[1]}` : 'לא הצלחתי לרשום';
+      } else if ((nm = qq.match(/^תוסיף (?:לי )?(?:ל)?רשימת (?:ה)?קניות\s+(.+)$/) || qq.match(/^תוסיף (.+) ל(?:רשימת )?(?:ה)?קניות$/))) {
+        cmd = users.addNote(call.phone, nm[1], 'shop') ? `הוספתי לרשימת הקניות: ${nm[1]}` : 'לא הצלחתי להוסיף';
+      } else if (/^(תקריא|תשמיע|מה יש|מה) ?(לי )?(את )?(ה)?(פתקים|רשימת הקניות|רשימת קניות|בפתקים|ברשימת הקניות|ברשימת קניות)$/.test(qq)) {
+        const list = /קניות/.test(qq) ? 'shop' : 'notes';
+        const it = users.getNotes(call.phone, list);
+        cmd = it.length ? `${list === 'shop' ? 'ברשימת הקניות' : 'בפתקים'} יש ${it.length}. ${it.map((x, i) => `${i + 1}, ${x}`).join('. ')}` : list === 'shop' ? 'רשימת הקניות ריקה' : 'אין לך פתקים';
+      } else if (/^תנקה (לי )?(את )?(ה)?(פתקים|רשימת הקניות|רשימת קניות)$/.test(qq)) {
+        users.clearNotes(call.phone, /קניות/.test(qq) ? 'shop' : 'notes');
+        cmd = /קניות/.test(qq) ? 'רשימת הקניות נוקתה' : 'הפתקים נמחקו';
+      }
+    }
     if (cmd) {
       last = cmd;
       await sayThenListen(cmd);

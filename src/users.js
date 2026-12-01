@@ -331,3 +331,18 @@ export function getSession(s) {
   return r && r.exp > Date.now() ? r : null;
 }
 export const dropSession = (s) => sessions.delete(s);
+
+// פתקים ורשימת קניות לכל משתמש
+export const getNotes = (phone, list = 'notes') => getUser(phone)?.[list] || [];
+export function addNote(phone, text, list = 'notes') {
+  const k = normPhone(phone);
+  const t = String(text || '').trim().slice(0, 300);
+  if (!k || !t) return false;
+  db[k] = { ...(db[k] || {}), [list]: [...(db[k]?.[list] || []), t].slice(-50) };
+  save();
+  return true;
+}
+export function clearNotes(phone, list = 'notes') {
+  const k = normPhone(phone);
+  if (db[k]?.[list]) { delete db[k][list]; save(); }
+}
