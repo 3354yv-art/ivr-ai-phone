@@ -34,6 +34,7 @@ const ACTIONS = ` אתה גם יכול לבצע פעולות בשביל המתק
 @@{"action":"site","name":"שם האתר"} - כשביקש להיכנס לאתר
 @@{"action":"forum"} - רק כשביקש במפורש להיכנס לפורום מתמחים טופ, לקרוא בו, להגיב או לראות צ'אטים. "תחפש מתמחים טופ" זה חיפוש בלבד ולא כניסה
 @@{"action":"forum_account","mode":"connect|register","name":"שם האתר או הפורום"} - כשביקש להתחבר (connect) לחשבון שלו באתר או פורום כמו מתמחים טופ או בינה טופ, או להירשם (register) אליו
+@@{"action":"account","op":"status|memory_list|memory_forget|disconnect|set_password|set_username|web_code|connect_google","text":"..."} - ניהול החשבון בטלפון: status="מה מחובר אצלי"; memory_list="מה אתה זוכר עליי"; memory_forget="תשכח ש..." (text=מה לשכוח, או "הכל"); disconnect="תנתק את ..." (text=google|mail|שם הפורום); set_password="תקבע לי סיסמה לאתר"; set_username="תקבע לי שם משתמש" (text=השם); web_code="קוד כניסה לאתר"; connect_google="תחבר את חשבון הגוגל שלי"
 @@{"action":"mail"} - כשביקש לשמוע את המיילים החדשים שלו ("תקריא לי את המיילים", "יש לי מיילים?")
 @@{"action":"mail_open","index":מספר} - כשביקש לשמוע במלואו מייל מהרשימה שהקראת ("תקריא את השני", "מה כתוב במייל של דוד")
 @@{"action":"mail_reply","index":מספר,"text":"תוכן התשובה"} - כשביקש לענות על מייל מהרשימה, עם מה שאמר לכתוב
@@ -79,6 +80,14 @@ export function quickRoute(text) {
     const add = { מחר: 1, מחרתיים: 2 }[m[5]] || 0;
     return { action: 'calendar', date: ILS(Date.now() + add * 86400000) };
   }
+  if (/^מה (מחובר|חובר)( אצלי| לי)?$|^לְמה אני מחובר$|^מה החשבונות שלי$/.test(c)) return { action: 'account', op: 'status' };
+  if (/^(מה )?(אתה )?(זוכר|יודע) עליי$|^מה רשום עליי$/.test(c)) return { action: 'account', op: 'memory_list' };
+  if ((m = c.match(/^(תשכח|תמחק|תמחק את הזיכרון)( ש| את| על)?\s*(.*)$/)) && !/^תמחק (את )?(ה)?(מייל|הודעה)/.test(c)) return { action: 'account', op: 'memory_forget', text: m[3].trim() || 'הכל' };
+  if ((m = c.match(/^(תנתק|תסיר|תמחק) (לי )?(את )?(החשבון )?(ה)?(.+)$/))) return { action: 'account', op: 'disconnect', text: m[6] };
+  if (/^(תקבע|תגדיר|תשנה|תחליף) (לי )?סיסמה( לאתר| קבועה)?$/.test(c)) return { action: 'account', op: 'set_password' };
+  if ((m = c.match(/^(תקבע|תגדיר) (לי )?שם משתמש( ל)?\s*(.*)$/))) return { action: 'account', op: 'set_username', text: m[4].trim() };
+  if (/^(תן לי )?קוד( כניסה)?( לאתר)?$/.test(c)) return { action: 'account', op: 'web_code' };
+  if (/^תחבר( לי)?( את)? (חשבון )?(ה)?גוגל( שלי)?$/.test(c)) return { action: 'account', op: 'connect_google' };
   if (/^(תיכנס|כנס|תפתח|פתח) (ל)?(פורום )?(מתמחים טופ|מתמחים)$/.test(c)) return { action: 'forum' };
   if ((m = c.match(/^(אני רוצה )?(ל)?(תירשם|תרשום אותי|להירשם|תעשה לי הרשמה|תפתח לי חשבון) (ל|ב|אל )?(.+)$/))) return { action: 'forum_account', mode: 'register', name: m[5] };
   if ((m = c.match(/^(אני רוצה )?(ל)?(תתחבר|תחבר אותי|להתחבר|תכניס אותי) (ל|ב|אל )?(.+)$/))) return { action: 'forum_account', mode: 'connect', name: m[5] };
@@ -94,6 +103,11 @@ export async function chat(history, userText, persona = '', withActions = false,
       const ms = c.match(/^תחפש במיילים\s*(.+)/);
       if (ms) return { action: 'mail_search', query: ms[1] };
       if (/^תחפש /.test(c)) return { action: 'search', query: c.slice(5) };
+      if (/^מה מחובר אצלי/.test(c)) return { action: 'account', op: 'status' };
+      if (/^מה אתה זוכר עליי/.test(c)) return { action: 'account', op: 'memory_list' };
+      if (/^תשכח /.test(c)) return { action: 'account', op: 'memory_forget', text: c.slice(5) };
+      if (/^תקבע לי סיסמה/.test(c)) return { action: 'account', op: 'set_password' };
+      if (/^תנתק את /.test(c)) return { action: 'account', op: 'disconnect', text: c.slice(8) };
       if (/^תירשם למתמחים/.test(c)) return { action: 'forum_account', mode: 'register', name: 'מתמחים טופ' };
       if (/מתמחים/.test(c)) return { action: 'forum' };
       if (/^תקריא לי את המיילים/.test(c)) return { action: 'mail' };

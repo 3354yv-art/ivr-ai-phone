@@ -276,6 +276,8 @@ check('התאמה אישית: נשמר מהאיזור האישי ומ"תזכור
   }
   const RG = await drive('callRg', ['1', 'תירשם למתמחים טופ', '1', 'משה כהן', '1', 'moshe@example.com', '1', 'goodpass', 'goodpass', '1', 'די', '0'], '0507654321');
   check('הרשמה לפורום בטלפון: שם, מייל, סיסמה והתחברות', said(RG.transcript, 'נרשמת בהצלחה') && !!users2.getSiteAccount('0507654321', 'mitmachim.top'));
+  const AC = await drive('callAc', ['1', 'מה מחובר אצלי', 'תקבע לי סיסמה', 'newpass1', 'newpass1', 'תשכח הכל', '1', 'די', '0']);
+  check('ניהול חשבון בקול: סטטוס, סיסמה ומחיקת זיכרון', said(AC.transcript, 'חשבון גוגל') && said(AC.transcript, 'הסיסמה נקבעה') && users2.checkWebPassword('0501234567', 'newpass1'));
   // פקודות קוליות על שירותי גוגל דרך הפעולה הכללית api
   globalThis.__gscript = (action, args) => {
     if (action === 'unread') return [{ id: 'm1', from: 'דוד <d@x.com>', subject: 'פגישה מחר', text: 'נפגשים בשעה עשר' }, { id: 'm2', from: 'משה <m@x.com>', subject: 'שלום', text: 'מה נשמע' }];

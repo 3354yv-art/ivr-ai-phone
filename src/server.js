@@ -322,7 +322,7 @@ async function chatMode(call, opts = {}) {
     } else if (/^(איזה|אילו) קולות( יש)?$/.test(qq)) {
       cmd = googleVoiceOn() ? `יש ${VOICES.length} קולות, בשלוש קטגוריות. ${VOICE_CATS.map((c) => `${c.name}: ${voicesIn(c.id).map((x) => x.name).join(', ')}`).join('. ')}. כדי לעבור, אמרו למשל תחליף קול טבעי, או תחליף קול לדוד` : 'בקו יש כרגע קול אחד';
     } else if (/^(עזרה|מה אתה יודע לעשות|מה אפשר לעשות|מה אפשר לבקש|מה אתה יכול לעשות)$/.test(qq)) {
-      cmd = 'אפשר לשאול אותי כל שאלה, לבקש שאחפש משהו, ואחר כך לומר תיכנס לשם. אפשר לבקש מייל, יומן, משימות, אנשי קשר וקבצים מהדרייב, להיכנס למתמחים טופ, ולבקש שאזכור משהו, ולומר תחליף קול. באמצע הקראה, הקשה על מקש עוצרת אותי ואפשר לדבר. אפשר גם לומר תדבר לאט, תדבר מהר, תחזור על זה, היסטוריה, או תפריט';
+      cmd = 'אפשר לשאול אותי כל שאלה, לבקש שאחפש משהו, ואחר כך לומר תיכנס לשם. אפשר לבקש מייל, יומן, משימות, אנשי קשר וקבצים מהדרייב, להיכנס למתמחים טופ, ולבקש שאזכור משהו או אשכח אותו, ולומר תחליף קול. אפשר גם לנהל את החשבון בקול: מה מחובר אצלי, תנתק את גוגל, תקבע לי סיסמה לאתר, וקוד כניסה לאתר. באמצע הקראה, הקשה על מקש עוצרת אותי ואפשר לדבר. אפשר גם לומר תדבר לאט, תדבר מהר, תחזור על זה, היסטוריה, או תפריט';
     } else if (/^(תענה|תדבר)? ?(בקצרה|קצר|יותר קצר|תקצר)( מעכשיו| תמיד)?$/.test(qq)) {
       users.addPref(call.phone, 'מעדיף תשובות קצרות מאוד, משפט או שניים');
       cmd = 'בסדר, מעכשיו אענה בקצרה';
@@ -397,6 +397,107 @@ async function chatMode(call, opts = {}) {
           await browse(call, url);
           answer = 'חזרנו לשיחה. מה עוד?';
         } else answer = 'לא מצאתי את האתר הזה';
+        break;
+      }
+      case 'account': {
+        if (!call.phone) {
+          answer = 'אי אפשר לנהל חשבון משיחה ממספר חסוי';
+          break;
+        }
+        const ph = call.phone;
+        const kb = { typing_playback_mode: 'EmailKeyboard', min_digits: 1, sec_wait: 40, allow_empty: true, empty_val: 'None' };
+        const typed = async (prompt) => {
+          const t = await call.read([await say(call, prompt)], 'tap', kb);
+          return t && t !== 'None' ? String(t).trim() : '';
+        };
+        const u = users.getUser(ph);
+        const sites = users.siteAccounts(ph);
+        const hasG = !!users.getGScript(ph);
+        const hasMail = !!(u?.google?.refresh || u?.app);
+        switch (r.op) {
+          case 'status':
+            answer = `${hasG ? 'חשבון גוגל מחובר' : 'חשבון גוגל לא מחובר'}. ${hasMail ? 'מייל מחובר' : 'מייל נפרד לא מחובר'}. ${sites.length ? `פורומים מחוברים: ${sites.map((x) => `${FORUMS[x.host] || x.host} בשם ${x.username}`).join(', ')}` : 'אין פורומים מחוברים'}. ${users.hasWebPassword(ph) ? 'יש לך סיסמה קבועה לאתר' : 'אין סיסמה קבועה לאתר'}`;
+            break;
+          case 'memory_list': {
+            const p = users.getPrefs(ph);
+            answer = p.length ? `אני זוכר עליך ${p.length} דברים. ${p.map((x, i) => `${i + 1}, ${x}`).join('. ')}. כדי למחוק אמרו תשכח, ואת הנושא` : 'אני עדיין לא זוכר עליך כלום';
+            break;
+          }
+          case 'memory_forget': {
+            const p = users.getPrefs(ph);
+            const t = String(r.text || '').trim();
+            if (!p.length) answer = 'אין מה למחוק, אני לא זוכר עליך כלום';
+            else if (t === 'הכל' || /^(את )?(הכל|כל מה שזכרת)$/.test(t)) {
+              if ((await ask(call, `למחוק את כל ${p.length} הדברים שאני זוכר עליך? לאישור הקישו 1, לביטול 2`, [1, 2], { sec_wait: 8, allow_empty: true, empty_val: '2' })) === '1') {
+                users.clearPrefs(ph);
+                answer = 'מחקתי הכל';
+              } else answer = 'בוטל';
+            } else {
+              const words = t.split(/\s+/).filter((w) => w.length > 1);
+              const i = p.findIndex((x) => words.some((w) => x.includes(w)));
+              if (i < 0) answer = 'לא מצאתי משהו כזה ברשימה. אפשר לומר מה אתה זוכר עליי, ואז לבחור מה למחוק';
+              else {
+                const gone = p[i];
+                users.removePref(ph, i);
+                answer = `שכחתי: ${gone}`;
+              }
+            }
+            break;
+          }
+          case 'disconnect': {
+            const t = String(r.text || '');
+            let what = '';
+            if (/גוגל|google/i.test(t)) what = 'google';
+            else if (/מייל|ג.ימייל|gmail/i.test(t)) what = 'mail';
+            else what = sites.find((x) => (FORUMS[x.host] || '').includes(t) || t.includes(FORUMS[x.host] || '\u0000') || x.host.includes(t))?.host || '';
+            if (!what) answer = 'לא הבנתי מה לנתק. אפשר לומר למשל תנתק את גוגל, או תנתק את מתמחים טופ';
+            else if ((await ask(call, `לנתק את ${what === 'google' ? 'חשבון גוגל' : what === 'mail' ? 'המייל' : FORUMS[what] || what}? לאישור הקישו 1, לביטול 2`, [1, 2], { sec_wait: 8, allow_empty: true, empty_val: '2' })) !== '1') answer = 'בוטל';
+            else {
+              if (what === 'google') users.removeGScript(ph);
+              else if (what === 'mail') users.disconnectMail(ph);
+              else {
+                users.removeSiteAccount(ph, what);
+                dropForum(ph, what);
+              }
+              answer = 'נותק';
+            }
+            break;
+          }
+          case 'set_password': {
+            const a = await typed('הקלידו סיסמה קבועה לאתר, לפחות שישה תווים, ובסיום סולמית');
+            if (a.length < 6) {
+              answer = 'הסיסמה קצרה מדי, לא שונה כלום';
+              break;
+            }
+            const b = await typed('הקלידו אותה שוב לאימות');
+            if (a !== b) answer = 'הסיסמאות לא זהות, לא שונה כלום';
+            else answer = users.setWebPassword(ph, a) ? 'הסיסמה נקבעה. עכשיו אפשר להיכנס לאתר עם מספר הטלפון והסיסמה, בלי קוד' : 'לא הצלחתי לקבוע סיסמה';
+            break;
+          }
+          case 'set_username': {
+            let name = String(r.text || '').trim();
+            if (!name) name = (await listen(call, 'אמרו איזה שם משתמש לקבוע', 10, null)) || '';
+            name = name.replace(/[.,!?]+$/, '').trim();
+            if (!name) answer = 'לא שמעתי שם';
+            else {
+              const res = users.setUsername(ph, name);
+              answer = res === 'ok' ? `שם המשתמש נקבע: ${name}. אפשר להיכנס איתו לאתר` : res === 'taken' ? 'השם הזה תפוס, אפשר לנסות שם אחר' : 'השם לא תקין, צריך בין שניים לשלושים תווים ולא רק ספרות';
+            }
+            break;
+          }
+          case 'web_code': {
+            const code = users.createWebCode(ph).split('').join(', ');
+            answer = `הקוד שלך הוא: ${code}. אחזור שוב: ${code}. תקף לרבע שעה. נכנסים לאתר ${spokenSite('my')}, ומזינים את מספר הטלפון ואת הקוד`;
+            break;
+          }
+          case 'connect_google': {
+            const code = users.gsLinkCode(ph).split('').join(', ');
+            answer = `חיבור חשבון גוגל דורש פעם אחת דפדפן, כי גוגל מבקשת אישור בעצמה ואי אפשר לתת אותו בטלפון. קוד החיבור שלך הוא: ${code}. במחשב או בטלפון חכם נכנסים לאיזור האישי באתר ${spokenSite('my')}, ולוחצים על לחצו כאן להתחברות. אחרי שמאשרים הפעם, הכל עובד בטלפון בלי האתר`;
+            break;
+          }
+          default:
+            answer = 'לא הבנתי מה לעשות בחשבון';
+        }
         break;
       }
       case 'forum_account': {
