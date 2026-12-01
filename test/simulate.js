@@ -267,6 +267,10 @@ check('התאמה אישית: נשמר מהאיזור האישי ומ"תזכור
   check('פקודות מהירות: מהירות דיבור ועזרה', said(QC.transcript, 'אדבר לאט') && said(QC.transcript, 'חזרתי לקצב רגיל'));
   const QV = await drive('callQv', ['1', 'איזה קולות יש', 'תחליף קול', 'די', '0']);
   check('קולות: רשימה והחלפה בקול', (said(QV.transcript, 'קולות') || said(QV.transcript, 'קול אחד')) && (said(QV.transcript, 'עברתי ל') || said(QV.transcript, 'לא הופעלה')));
+  {
+    const { quickRoute } = await import('../src/ai.js');
+    check('ניתוב מהיר: פקודות ברורות', quickRoute('תקריא לי את המיילים החדשים')?.action === 'mail' && quickRoute('תוסיף משימה לקנות חלב')?.title === 'לקנות חלב' && quickRoute('מה מזג האוויר בצפת')?.city === 'צפת' && quickRoute('תחפש מתמחים טופ') === null && quickRoute('תחפש מתמחים טופ ותיכנס לשם')?.enter === true);
+  }
   // פקודות קוליות על שירותי גוגל דרך הפעולה הכללית api
   globalThis.__gscript = (action, args) => {
     if (action === 'unread') return [{ id: 'm1', from: 'דוד <d@x.com>', subject: 'פגישה מחר', text: 'נפגשים בשעה עשר' }, { id: 'm2', from: 'משה <m@x.com>', subject: 'שלום', text: 'מה נשמע' }];

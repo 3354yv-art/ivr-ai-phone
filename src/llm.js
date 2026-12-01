@@ -66,11 +66,11 @@ const cf = () => `https://api.cloudflare.com/client/v4/accounts/${cfg.cfAccountI
 const LLM = {
   groq: {
     on: () => allKeys().length > 0,
-    call: (m, n) => withKeys((k) => openai('https://api.groq.com/openai/v1', k, cfg.groqModel, m, n, /gpt-oss/.test(cfg.groqModel) ? { reasoning_effort: 'low' } : {})),
+    call: (m, n, e) => withKeys((k) => openai('https://api.groq.com/openai/v1', k, cfg.groqModel, m, n, /gpt-oss/.test(cfg.groqModel) ? { reasoning_effort: e || 'low' } : {})),
   },
   cerebras: {
     on: () => !!cfg.cerebrasKey,
-    call: (m, n) => openai('https://api.cerebras.ai/v1', cfg.cerebrasKey, cfg.cerebrasModel, m, n, { reasoning_effort: 'low' }),
+    call: (m, n, e) => openai('https://api.cerebras.ai/v1', cfg.cerebrasKey, cfg.cerebrasModel, m, n, { reasoning_effort: e || 'low' }),
   },
   cloudflare: {
     on: () => !!(cfg.cfAccountId && cfg.cfToken),
@@ -163,18 +163,21 @@ export async function webAnswer(query, extraSys = '') {
 
 const order = () => cfg.chain.filter((n) => LLM[n]?.on());
 
-export async function complete(messages, max_tokens = 120) {
+export async function complete(messages, max_tokens = 120, effort) {
   if (isDonor(callerPhone())) max_tokens = Math.round(max_tokens * 1.8);
-  return hedged(order(), (n) => LLM[n].call(messages, max_tokens));
+  return hedged(order(), (n) => LLM[n].call(messages, max_tokens, effort));
 }
 
 // ---- תמלול ----
+const STT_HINT = 'שיחה בעברית עם עוזר בטלפון: תחפש, תיכנס, מתמחים טופ, יומן, משימות, מיילים, מזג אוויר, תחליף קול, תקריא.';
 async function sttOpenaiStyle(base, key, model, wav) {
   const fd = new FormData();
   fd.append('file', new Blob([wav], { type: 'audio/wav' }), 'rec.wav');
   fd.append('model', model);
   fd.append('language', 'he');
   fd.append('temperature', '0');
+  // רמז אוצר מילים: עוזר לזהות נכון את שמות הפעולות והאתרים הנפוצים בקו
+  fd.append('prompt', STT_HINT);
   fd.append('response_format', 'verbose_json');
   const r = await fetch(`${base}/audio/transcriptions`, {
     method: 'POST', headers: { authorization: `Bearer ${key}` }, body: fd, signal: AbortSignal.timeout(6000),
@@ -197,7 +200,7 @@ const PHANTOM = /(תודה שצפיתם|כתוביות|תרגום ע|תמלול 
 export function cleanTranscript(t) {
   let s = String(t || '').replace(/\s+/g, ' ').trim();
   if (!s) return '';
-  if (PHANTOM.test(s)) return '';
+  if (PHANTOM.test(s) || s.includes('שיחה בעברית עם עוזר')) return '';
   if (!/[\u0590-\u05FFa-zA-Z0-9]/.test(s)) return '';
   // אותה מילה שחוזרת שוב ושוב היא סימן לתמלול שהשתבש
   const w = s.split(' ');

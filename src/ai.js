@@ -61,6 +61,28 @@ const nowLine = () => ` עכשיו ${new Date().toLocaleString('he-IL', { timeZo
 // כשהחיפוש ברשת בכל שאלה פעיל: כמעט כל שאלה הופכת לחיפוש, עם שאילתה שלמה שכוללת את ההקשר מהשיחה
 const ALWAYS = ` המתקשר ביקש שתחפש ברשת בכל שאלה של מידע. לכן על כל שאלה או בקשה למידע כללי החזר @@{"action":"search","query":"..."}, כשהשאילתה שלמה ועומדת בפני עצמה (השלם מההקשר של השיחה, למשל "ומה עם אחיו?" -> שם האח המלא). חשוב: פעולות אחרות קודמות לחיפוש. בקשה על היומן, המשימות, אנשי הקשר, הקבצים, המייל, כניסה לאתר, הפורום, הגדרות, זיכרון, או חזרה לתפריט - מבצעים בפעולה המתאימה ולא מחפשים. ענה בלי חיפוש על ברכות, תודות ושיחת חולין קצרה.`;
 
+// זיהוי מיידי של פקודות ברורות, בלי להסתמך על המודל. מהיר יותר, ולא טועה בפורמט.
+const ILS = (d) => new Date(d).toLocaleDateString('en-CA', { timeZone: 'Asia/Jerusalem' });
+export function quickRoute(text) {
+  const c = String(text || '').replace(/[?.!,]/g, ' ').replace(/\s+/g, ' ').trim();
+  let m;
+  if (/^(תקריא|תשמיע|תקרא)( לי)? את (ה)?(מיילים|מיילים החדשים|מייל החדש|הודעות)( החדשים| החדשות)?$|^יש לי מיילים( חדשים)?$|^מה יש לי במייל$/.test(c)) return { action: 'mail' };
+  if ((m = c.match(/^תקריא( לי)? את (ה)?(מייל )?(ראשון|שני|שלישי|רביעי|חמישי|\d)$/))) return { action: 'mail_open', index: { ראשון: 1, שני: 2, שלישי: 3, רביעי: 4, חמישי: 5 }[m[4]] || Number(m[4]) };
+  if ((m = c.match(/^תחפש (לי )?במיילים (.+)$/))) return { action: 'mail_search', query: m[2] };
+  if (/^(מה )?(המשימות שלי|יש לי משימות|רשימת המשימות)( שלי)?$|^מה ברשימת המשימות( שלי)?$/.test(c)) return { action: 'tasks' };
+  if ((m = c.match(/^(תוסיף|תוסיפי|תרשום|תזכיר לי) (לי )?(משימה )?(ל|ש)?(.+)$/)) && /^(תוסיף|תוסיפי|תרשום) (לי )?משימה|^תזכיר לי/.test(c)) return { action: 'add_task', title: c.replace(/^(תוסיף|תוסיפי|תרשום) (לי )?משימה |^תזכיר לי /, '').trim() };
+  if ((m = c.match(/^(מה )?(המספר|הטלפון) של (.+)$/))) return { action: 'contacts', query: m[3] };
+  if (/^(מה )?(מזג האוויר|התחזית)( היום| עכשיו| מחר| בחוץ)?$/.test(c)) return { action: 'weather', city: '' };
+  if ((m = c.match(/^(מה )?(מזג האוויר|התחזית) ב(.+)$/))) return { action: 'weather', city: m[3] };
+  if ((m = c.match(/^(מה )?(יש לי|אירועים|מה) ביומן( שלי)?( (היום|מחר|מחרתיים))?$/))) {
+    const add = { מחר: 1, מחרתיים: 2 }[m[5]] || 0;
+    return { action: 'calendar', date: ILS(Date.now() + add * 86400000) };
+  }
+  if (/^(תיכנס|כנס|תפתח|פתח) (ל)?(פורום )?(מתמחים טופ|מתמחים)$/.test(c)) return { action: 'forum' };
+  if ((m = c.match(/^תחפש (לי )?(בגוגל )?(.+?) (ו)?(תיכנס|תפתח) (לי )?(לשם|אליו|לאתר)( ו.*)?$/))) return { action: 'search', query: m[3], enter: true };
+  return null;
+}
+
 export async function chat(history, userText, persona = '', withActions = false, alwaysSearch = false) {
   if (legacy) {
     if (withActions) {
@@ -100,12 +122,18 @@ export async function chat(history, userText, persona = '', withActions = false,
     const t = await gemini.chat(history, userText);
     return withActions ? { text: t } : t;
   }
+  if (withActions) {
+    const qr = quickRoute(userText);
+    if (qr) return qr;
+  }
   const messages = [
     { role: 'system', content: sys(persona) + nowLine() + (withActions ? ACTIONS + (alwaysSearch ? ALWAYS : '') : '') },
     ...history.slice(-10).map((m) => ({ role: m.role === 'model' ? 'assistant' : 'user', content: m.text })),
     { role: 'user', content: userText },
   ];
-  const out = (await complete(messages, 320)) || 'לא הצלחתי לענות על זה';
+  // שאלות ארוכות או מורכבות: מאפשרים למודל לחשוב קצת יותר לפני שהוא עונה
+  const effort = String(userText).length > 35 || /למה|איך|תסביר|תשווה|מה ההבדל|כמה/.test(userText) ? 'medium' : 'low';
+  const out = (await complete(messages, 400, effort)) || 'לא הצלחתי לענות על זה';
   if (!withActions) return out;
   const m = String(out).match(/@@\s*(\{[\s\S]*\})/);
   if (m) {
