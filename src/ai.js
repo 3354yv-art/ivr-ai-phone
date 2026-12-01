@@ -33,6 +33,7 @@ const ACTIONS = ` אתה גם יכול לבצע פעולות בשביל המתק
 @@{"action":"search","query":"...","enter":false} - (enter:true רק אם ביקש במפורש גם להיכנס לתוצאה, למשל "תחפש ותכנס לשם"; אחרת false, ואל תיכנס לשום אתר מעצמך) - כשביקש לחפש, כשהשאלה צריכה מידע עדכני (חדשות, מחירים, שעות פתיחה, מזג אוויר, אירועים), וגם בכל שאלה על אדם מסוים, מקום, ארגון, מוצר, אתר, ספר, שיר או אירוע, אלא אם אתה בטוח לגמרי בתשובה. לעולם אל תמציא פרטים על אנשים או דברים שאינך בטוח בהם - חפש
 @@{"action":"site","name":"שם האתר"} - כשביקש להיכנס לאתר
 @@{"action":"forum"} - רק כשביקש במפורש להיכנס לפורום מתמחים טופ, לקרוא בו, להגיב או לראות צ'אטים. "תחפש מתמחים טופ" זה חיפוש בלבד ולא כניסה
+@@{"action":"forum_account","mode":"connect|register","name":"שם האתר או הפורום"} - כשביקש להתחבר (connect) לחשבון שלו באתר או פורום כמו מתמחים טופ או בינה טופ, או להירשם (register) אליו
 @@{"action":"mail"} - כשביקש לשמוע את המיילים החדשים שלו ("תקריא לי את המיילים", "יש לי מיילים?")
 @@{"action":"mail_open","index":מספר} - כשביקש לשמוע במלואו מייל מהרשימה שהקראת ("תקריא את השני", "מה כתוב במייל של דוד")
 @@{"action":"mail_reply","index":מספר,"text":"תוכן התשובה"} - כשביקש לענות על מייל מהרשימה, עם מה שאמר לכתוב
@@ -79,6 +80,8 @@ export function quickRoute(text) {
     return { action: 'calendar', date: ILS(Date.now() + add * 86400000) };
   }
   if (/^(תיכנס|כנס|תפתח|פתח) (ל)?(פורום )?(מתמחים טופ|מתמחים)$/.test(c)) return { action: 'forum' };
+  if ((m = c.match(/^(אני רוצה )?(ל)?(תירשם|תרשום אותי|להירשם|תעשה לי הרשמה|תפתח לי חשבון) (ל|ב|אל )?(.+)$/))) return { action: 'forum_account', mode: 'register', name: m[5] };
+  if ((m = c.match(/^(אני רוצה )?(ל)?(תתחבר|תחבר אותי|להתחבר|תכניס אותי) (ל|ב|אל )?(.+)$/))) return { action: 'forum_account', mode: 'connect', name: m[5] };
   if ((m = c.match(/^תחפש (לי )?(בגוגל )?(.+?) (ו)?(תיכנס|תפתח) (לי )?(לשם|אליו|לאתר)( ו.*)?$/))) return { action: 'search', query: m[3], enter: true };
   return null;
 }
@@ -91,6 +94,7 @@ export async function chat(history, userText, persona = '', withActions = false,
       const ms = c.match(/^תחפש במיילים\s*(.+)/);
       if (ms) return { action: 'mail_search', query: ms[1] };
       if (/^תחפש /.test(c)) return { action: 'search', query: c.slice(5) };
+      if (/^תירשם למתמחים/.test(c)) return { action: 'forum_account', mode: 'register', name: 'מתמחים טופ' };
       if (/מתמחים/.test(c)) return { action: 'forum' };
       if (/^תקריא לי את המיילים/.test(c)) return { action: 'mail' };
       if (/מזג האוויר/.test(c)) return { action: 'weather', city: '' };

@@ -1,10 +1,44 @@
 // חיבור לפורומים מבוססי NodeBB (כמו מתמחים טופ): קריאה, כתיבת פוסטים, צ'אטים והתראות.
 // עובד דרך ה-API של הפורום עם החשבון של המתקשר. הסיסמה נשמרת מוצפנת בשרת ולא נשלחת לשום מקום אחר.
 import { JSDOM } from 'jsdom';
+import fs from 'fs';
+import path from 'path';
+import { cfg } from './config.js';
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36';
 export const FORUMS = { 'mitmachim.top': 'מתמחים טופ' };
 export const isForumHost = (host) => Object.keys(FORUMS).some((h) => host === h || host.endsWith(`.${h}`));
+
+// פורומים נוספים מבוססי NodeBB (בינה טופ וכדומה): מזהים אוטומטית לפי /api/config, ושומרים בקובץ
+const forumsFile = () => path.join(cfg.dataDir, 'forums.json');
+try {
+  Object.assign(FORUMS, JSON.parse(fs.readFileSync(forumsFile(), 'utf8')));
+} catch { /* אין עדיין */ }
+const probed = new Map(); // host -> זמן הבדיקה האחרונה (גם תוצאה שלילית נשמרת לשעה)
+export async function probeForum(host) {
+  host = String(host || '').toLowerCase().replace(/^www\./, '');
+  if (!host || !host.includes('.') || isForumHost(host)) return isForumHost(host);
+  if (cfg.mock) return false;
+  const t = probed.get(host);
+  if (t && Date.now() - t < 3600_000) return false;
+  probed.set(host, Date.now());
+  try {
+    const r = await fetch(`https://${host}/api/config`, { headers: { 'user-agent': UA, accept: 'application/json' }, signal: AbortSignal.timeout(4000) });
+    if (!r.ok) return false;
+    const c = await r.json();
+    if (typeof c?.csrf_token !== 'string' || !('relative_path' in c)) return false;
+    FORUMS[host] = String(c.title || c.siteTitle || host).slice(0, 40);
+    try {
+      fs.mkdirSync(cfg.dataDir, { recursive: true });
+      const saved = (() => { try { return JSON.parse(fs.readFileSync(forumsFile(), 'utf8')); } catch { return {}; } })();
+      saved[host] = FORUMS[host];
+      fs.writeFileSync(forumsFile(), JSON.stringify(saved));
+    } catch { /* לא קריטי */ }
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 // HTML של פוסט -> טקסט להקראה
 export function htmlText(html) {
@@ -101,6 +135,24 @@ export class Forum {
       if (me) this.user = { uid: me.uid, username: me.username, userslug: me.userslug };
     }
     return this.user;
+  }
+
+  // הרשמה לפורום. מחזיר {ok, note}. אם הפורום דורש קאפצ'ה, הזמנה או אישור מנהל, מחזירים הסבר
+  async register(username, email, password) {
+    const c = await this.refreshConfig();
+    const info = await this.json('/api/register').catch(() => ({}));
+    const type = info.registrationType || 'normal';
+    if (type === 'disabled') throw new Error('ההרשמה לפורום הזה סגורה');
+    if (type === 'invite-only') throw new Error('ההרשמה לפורום הזה רק בהזמנה');
+    if (info.regFormEntry?.some?.((e) => /captcha/i.test(String(e.styleName || e.label || '')))) throw new Error('הפורום דורש אימות קאפצ׳ה, ואי אפשר להירשם בטלפון');
+    this.csrf = info.csrf_token || this.csrf || c.csrf_token;
+    const r = await this.req('/register', { method: 'POST', form: { username, email, password, 'password-confirm': password, userLang: 'he', gdpr_consent: 'on', _csrf: this.csrf } });
+    const t = await r.text().catch(() => '');
+    if (r.status >= 400) {
+      const msg = (() => { try { return JSON.parse(t).message || t; } catch { return t; } })();
+      throw new Error(String(msg).replace(/<[^>]+>/g, ' ').trim().slice(0, 140) || 'ההרשמה נכשלה');
+    }
+    return { ok: true, queued: type === 'admin-approval' || /queue|approval/i.test(t), verify: /verify|confirm|email/i.test(t) && !/"uid":\d/.test(t) };
   }
 
   get loggedIn() {

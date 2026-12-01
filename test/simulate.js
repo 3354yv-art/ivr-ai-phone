@@ -27,10 +27,13 @@ globalThis.fetch = async (u, o = {}) => {
   if (p.startsWith('/api/unread') || p.startsWith('/api/recent')) return J({ topics: [{ tid: 5, title: 'איך מתקינים אנקר', user: { username: 'משה' }, postcount: 2, lastposttimeISO: new Date().toISOString() }] });
   if (p.startsWith('/api/topic/5')) return J({ tid: 5, title: 'איך מתקינים אנקר', posts: [{ pid: 1, user: { username: 'משה' }, timestampISO: new Date().toISOString(), content: '<p>מישהו יודע איך מתקינים?</p>' }, { pid: 2, user: { username: 'דוד' }, timestampISO: new Date().toISOString(), content: '<p>מורידים מהקישור</p>' }] });
   if (p === '/api/v3/topics/5' && o.method === 'POST') { if (!logged || o.headers['x-csrf-token'] !== 'tok') return J({}, 403); globalThis.__forum.posted.push(JSON.parse(o.body).content); return J({ response: { pid: 3 } }); }
+  if (p === '/api/register') return J({ registrationType: 'normal', csrf_token: 'tok' });
+  if (p === '/register') return J({ next: '/' });
   if (p === '/api/v3/chats') return J({ response: { rooms: [{ roomId: 1, roomName: 'שמעון', unread: true, teaser: { content: 'שלום' } }] } });
   return J({}, 404);
 };
 const { createApp } = await import('../src/server.js');
+const users2 = await import('../src/users.js');
 
 const server = createApp().listen(0);
 const port = server.address().port;
@@ -271,6 +274,8 @@ check('התאמה אישית: נשמר מהאיזור האישי ומ"תזכור
     const { quickRoute } = await import('../src/ai.js');
     check('ניתוב מהיר: פקודות ברורות', quickRoute('תקריא לי את המיילים החדשים')?.action === 'mail' && quickRoute('תוסיף משימה לקנות חלב')?.title === 'לקנות חלב' && quickRoute('מה מזג האוויר בצפת')?.city === 'צפת' && quickRoute('תחפש מתמחים טופ') === null && quickRoute('תחפש מתמחים טופ ותיכנס לשם')?.enter === true);
   }
+  const RG = await drive('callRg', ['1', 'תירשם למתמחים טופ', '1', 'משה כהן', '1', 'moshe@example.com', '1', 'goodpass', 'goodpass', '1', 'די', '0'], '0507654321');
+  check('הרשמה לפורום בטלפון: שם, מייל, סיסמה והתחברות', said(RG.transcript, 'נרשמת בהצלחה') && !!users2.getSiteAccount('0507654321', 'mitmachim.top'));
   // פקודות קוליות על שירותי גוגל דרך הפעולה הכללית api
   globalThis.__gscript = (action, args) => {
     if (action === 'unread') return [{ id: 'm1', from: 'דוד <d@x.com>', subject: 'פגישה מחר', text: 'נפגשים בשעה עשר' }, { id: 'm2', from: 'משה <m@x.com>', subject: 'שלום', text: 'מה נשמע' }];

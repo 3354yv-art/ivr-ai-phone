@@ -9,7 +9,7 @@ import { warmUp as llmWarm } from './llm.js';
 import { downloadRecording, deleteRecording, tokenFor } from './yemot.js';
 import { fetchPage } from './web.js';
 import * as web from './browser.js';
-import { forumFor, dropForum, isForumHost, FORUMS, ago } from './nodebb.js';
+import { forumFor, dropForum, isForumHost, probeForum, FORUMS, ago } from './nodebb.js';
 import * as mail from './mail.js';
 import * as gmail from './gmail.js';
 import * as users from './users.js';
@@ -399,6 +399,23 @@ async function chatMode(call, opts = {}) {
         } else answer = 'לא מצאתי את האתר הזה';
         break;
       }
+      case 'forum_account': {
+        const nm = String(r.name || '').replace(/^(ה)?(אתר|פורום)\s+/, '').trim();
+        let host = Object.keys(FORUMS).find((h) => FORUMS[h] === nm || nm.includes(FORUMS[h]) || (nm.length > 3 && h.includes(nm)));
+        if (!host && /מתמחים/.test(nm)) host = 'mitmachim.top';
+        if (!host) {
+          const u = await waitFor(call, ai.findSite(nm)).catch(() => null);
+          const h = u ? hostOf(u) : '';
+          if (h && (await waitFor(call, probeForum(h)))) host = h;
+        }
+        if (!host) answer = `לא מצאתי פורום בשם ${nm || 'הזה'}. אפשר לומר למשל תירשם למתמחים טופ`;
+        else {
+          if (r.mode === 'register') await forumRegister(call, host);
+          else await forumConnect(call, host);
+          answer = 'חזרנו לשיחה. מה עוד?';
+        }
+        break;
+      }
       case 'forum':
         await forumMode(call, 'mitmachim.top');
         answer = 'חזרנו לשיחה. מה עוד?';
@@ -735,12 +752,14 @@ async function browseLive(call, startUrl) {
 }
 
 async function browse(call, startUrl) {
+  await probeForum(hostOf(startUrl));
   if (isForumHost(hostOf(startUrl))) return forumMode(call, hostOf(startUrl));
   if (!cfg.mock && (await web.available()) && (await browseLive(call, startUrl)) !== 'fallback') return;
   const persona = users.personaOf(call.phone);
   const stack = [];
   let url = startUrl;
   while (url) {
+    await probeForum(hostOf(url));
     if (isForumHost(hostOf(url))) {
       await forumMode(call, hostOf(url));
       url = stack.pop() ?? null;
@@ -837,6 +856,87 @@ async function forumConnect(call, host) {
   }
 }
 
+// הרשמה לפורום דרך הטלפון: שם משתמש, כתובת מייל וסיסמה (בהקשה), ואז התחברות אוטומטית
+async function forumRegister(call, host) {
+  const name = FORUMS[host] || host;
+  if (!call.phone) return speak(call, 'אי אפשר להירשם משיחה ממספר חסוי');
+  const kb = { typing_playback_mode: 'EmailKeyboard', min_digits: 1, sec_wait: 40, allow_empty: true, empty_val: 'None' };
+  const typed = async (prompt) => {
+    const t = await call.read([await say(call, prompt)], 'tap', kb);
+    return t && t !== 'None' ? String(t).trim() : '';
+  };
+  let username = '';
+  for (let i = 0; i < 3 && !username; i++) {
+    const how = await ask(call, `הרשמה ל${name}. לבחירת שם משתמש בקול, הקישו 1. להקלדה באנגלית, 2. לחזרה, 0`, [0, 1, 2], { sec_wait: 8, allow_empty: true, empty_val: '0' });
+    if (how === '0') return;
+    if (how === '2') username = await typed('הקלידו את שם המשתמש, ובסיום סולמית');
+    else {
+      const t = await listen(call, 'אמרו את שם המשתמש שתרצו', 10, null);
+      if (t) {
+        const ok = await ask(call, `שמעתי: ${t}. אם נכון, הקישו 1. לנסות שוב, 2`, [1, 2], { sec_wait: 7, allow_empty: true, empty_val: '2' });
+        if (ok === '1') username = t.replace(/[.,!?]+$/, '').trim();
+      }
+    }
+  }
+  if (!username) return speak(call, 'לא הצלחתי לקלוט שם משתמש, ההרשמה בוטלה');
+  let email = '';
+  for (let i = 0; i < 3 && !email; i++) {
+    const e = (await typed('הקלידו את כתובת המייל שלכם, ובסיום סולמית')).toLowerCase();
+    if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/.test(e)) {
+      await speak(call, 'כתובת המייל לא נראית תקינה');
+      continue;
+    }
+    const ok = await call.read([T('הכתובת שהוקשה היא'), ...spellEmail(e), T('אם נכון, הקש 1. להקשה מחדש, 2')], 'tap', { max_digits: 1, min_digits: 1, sec_wait: 10, digits_allowed: [1, 2], allow_empty: true, empty_val: '2' });
+    if (ok === '1') email = e;
+  }
+  if (!email) return speak(call, 'ההרשמה בוטלה');
+  let pw = '';
+  for (let i = 0; i < 3 && !pw; i++) {
+    const a = await typed('הקלידו סיסמה, לפחות שישה תווים, ובסיום סולמית');
+    if (a.length < 6) {
+      await speak(call, 'הסיסמה קצרה מדי');
+      continue;
+    }
+    const b = await typed('הקלידו את הסיסמה שוב, לאימות');
+    if (a === b) pw = a;
+    else await speak(call, 'הסיסמאות לא זהות');
+  }
+  if (!pw) return speak(call, 'ההרשמה בוטלה');
+  if ((await ask(call, `להירשם ל${name} בשם ${username}? לאישור הקישו 1, לביטול 2`, [1, 2], { sec_wait: 8, allow_empty: true, empty_val: '2' })) !== '1') return speak(call, 'בוטל');
+  try {
+    const f = new (await import('./nodebb.js')).Forum(host);
+    const res = await waitFor(call, f.register(username, email, pw));
+    if (res.queued) {
+      users.setSiteAccount(call.phone, host, username, pw);
+      return speak(call, 'נרשמת. ההרשמה ממתינה לאישור מנהל הפורום. כשיאשרו, התחברו בטלפון בלי שום פעולה נוספת');
+    }
+    try {
+      const f2 = new (await import('./nodebb.js')).Forum(host);
+      const me = await waitFor(call, f2.login(username, pw));
+      users.setSiteAccount(call.phone, host, username, pw);
+      dropForum(call.phone, host);
+      return speak(call, `נרשמת בהצלחה, ומחוברת בתור ${me.username || username}`);
+    } catch (e2) {
+      if (isControl(e2)) throw e2;
+      users.setSiteAccount(call.phone, host, username, pw);
+      return speak(call, 'נרשמת. כנראה שצריך לאשר את כתובת המייל. פתחו את המייל שהפורום שלח ולחצו על הקישור, ואז הכל יעבוד בטלפון');
+    }
+  } catch (e) {
+    if (isControl(e)) throw e;
+    console.error('register', host, e.message);
+    return speak(call, `ההרשמה לא הצליחה. ${String(e.message).slice(0, 120)}`);
+  }
+}
+
+// תפריט חשבון בפורום: חיבור לחשבון קיים או הרשמה חדשה
+async function forumAccount(call, host) {
+  const name = FORUMS[host] || host;
+  const c = await ask(call, `לחיבור לחשבון קיים ב${name}, הקישו 1. להרשמה חדשה, 2. להמשך כאורח, 3`, [1, 2, 3], { sec_wait: 6, allow_empty: true, empty_val: '3' });
+  if (c === '1') await forumConnect(call, host);
+  else if (c === '2') await forumRegister(call, host);
+  return c === '1' || c === '2';
+}
+
 // ---------- פורום (מתמחים טופ ודומיו): קריאה, כתיבה, צ'אטים ----------
 const nums = ['אחד', 'שתיים', 'שלוש', 'ארבע', 'חמש', 'שש', 'שבע', 'שמונה', 'תשע', 'עשר', 'אחת עשרה', 'שתים עשרה'];
 
@@ -868,6 +968,19 @@ async function forumMode(call, host) {
       return;
     }
   }
+  if (!f.loggedIn && call.phone && !call.forumOffered?.[host]) {
+    call.forumOffered = { ...(call.forumOffered || {}), [host]: true };
+    if (await forumAccount(call, host)) {
+      const c2 = users.getSiteAccount(call.phone, host);
+      if (c2) {
+        try {
+          f = await waitFor(call, forumFor(call.phone, host, c2));
+        } catch (e) {
+          if (isControl(e)) throw e;
+        }
+      }
+    }
+  }
   const state = { forum: name, where: 'דף ראשי', list: [], detail: '' };
   let items = [];
   let kind = 'topics'; // topics | chats
@@ -881,9 +994,10 @@ async function forumMode(call, host) {
   };
   const needLogin = async () => {
     if (f.loggedIn) return false;
-    const c = await ask(call, `בשביל זה צריך לחבר את החשבון שלך ב${name}. לחיבור עכשיו, הקישו 1. להמשך בלי, 2`, [1, 2], { sec_wait: 7, allow_empty: true, empty_val: '2' });
-    if (c === '1') {
-      await forumConnect(call, host);
+    const c = await ask(call, `בשביל זה צריך חשבון ב${name}. לחיבור לחשבון קיים, הקישו 1. להרשמה חדשה, 3. להמשך בלי, 2`, [1, 2, 3], { sec_wait: 7, allow_empty: true, empty_val: '2' });
+    if (c === '1' || c === '3') {
+      if (c === '3') await forumRegister(call, host);
+      else await forumConnect(call, host);
       const creds2 = users.getSiteAccount(call.phone, host);
       if (creds2) {
         try {
