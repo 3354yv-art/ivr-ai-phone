@@ -235,7 +235,8 @@ ${isDonor(phone) ? '' : `<div class="card"><h2>תומכי הקו</h2><p>מי ש�
         const r = await gs.api(g, 'get', u);
         // 403 עם סיבת הרשאה = חסר היקף הרשאה. 404/400 על מזהה לא קיים = השירות נגיש
         const perm = r.status === 401 || (r.status === 403 && /scope|permission|insufficient|SERVICE_DISABLED|has not been used/i.test(JSON.stringify(r.data)));
-        return `${k}: ${perm ? 'חסרה הרשאה' : r.status >= 200 && r.status < 500 ? 'עובד' : 'שגיאה ' + r.status} (${r.status})`;
+        const why = r.status >= 400 ? ' ' + String(r.data?.error?.message || '').replace(/https?:\/\/\S+/g, '').slice(0, 110) + ' ' + String(r.data?.error?.status || '') : '';
+        return `${k}: ${perm ? 'חסרה הרשאה' : r.status >= 200 && r.status < 500 ? 'עובד' : 'שגיאה ' + r.status} (${r.status})${why}`;
       } catch (e) {
         return `${k}: אין מענה (${String(e.message).slice(0, 40)})`;
       }
