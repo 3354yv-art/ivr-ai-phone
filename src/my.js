@@ -223,6 +223,13 @@ ${isDonor(phone) ? '' : `<div class="card"><h2>תומכי הקו</h2><p>מי ש�
       'טפסים': 'https://forms.googleapis.com/v1/forms/x',
       'יוטיוב': 'https://www.googleapis.com/youtube/v3/channels?part=id&mine=true',
     };
+    // החיבור "משיכה": הסקריפט מתעורר פעם בדקה, ובזמן שיחה נשאר מחובר. מסמנים שיחה פעילה וממתינים שיתעורר
+    const key = users.normPhone(p);
+    if (g.url.startsWith('pull:')) {
+      gs.touch(key);
+      for (let i = 0; i < 70 && Date.now() - gs.lastSeen(key) > 15000; i++) await new Promise((r) => setTimeout(r, 1000));
+      gs.touch(key);
+    }
     const lines = await Promise.all(Object.entries(T).map(async ([k, u]) => {
       try {
         const r = await gs.api(g, 'get', u);
