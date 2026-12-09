@@ -216,9 +216,9 @@ async function weatherFor(city) {
   return `ב${name} עכשיו ${Math.round(c.temperature_2m)} מעלות, ${WCODE[c.weather_code] || 'משתנה'}. היום ${day(0)}. מחר ${day(1)}`;
 }
 
-// זמני שבת (ירושלים והסביבה, הדלקה 40 דקות לפני השקיעה) מ-hebcal
+// זמני שבת (ביתר עילית, הדלקה 40 דקות לפני השקיעה) מ-hebcal
 async function shabbatTimes() {
-  const r = await fetch('https://www.hebcal.com/shabbat?cfg=json&latitude=31.78&longitude=35.22&tzid=Asia/Jerusalem&b=40&M=on&lg=he', { signal: AbortSignal.timeout(4000) });
+  const r = await fetch('https://www.hebcal.com/shabbat?cfg=json&latitude=31.6967&longitude=35.1197&tzid=Asia/Jerusalem&b=40&M=on&lg=he', { signal: AbortSignal.timeout(4000) });
   if (!r.ok) return null;
   const items = (await r.json()).items || [];
   const hm = (d) => new Date(d).toLocaleTimeString('he-IL', { timeZone: 'Asia/Jerusalem', hour: 'numeric', minute: '2-digit', hour12: false });

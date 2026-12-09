@@ -99,9 +99,18 @@ async function snapshot(page) {
   return { ...data, url: page.url(), links: data.els.filter((e) => e.kind === 'קישור').map((e) => ({ text: e.text, url: e.href })), allLinks: data.els.map((e) => ({ text: `${e.kind}: ${e.text}`, url: e.href, i: e.i })) };
 }
 
+// באנר עוגיות: אם יש כפתור דחייה או "רק הכרחיות" לוחצים עליו, כדי שלא יסתיר את הדף. אישור הכל לא נלחץ מעצמו
+async function dismissCookies(page) {
+  try {
+    const b = page.locator('button, [role=button], a').filter({ hasText: /^(דחה הכל|דחה|לא תודה|רק הכרחי|רק עוגיות הכרחיות|reject all|reject|decline|necessary only|only necessary|essential only)$/i }).first();
+    if (await b.isVisible({ timeout: 800 })) await b.click({ timeout: 2000 });
+  } catch {}
+}
+
 export async function open(id, url) {
   const page = await tab(id);
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 20000 });
+  await dismissCookies(page);
   return snapshot(page);
 }
 
@@ -114,6 +123,7 @@ export async function act(id, a) {
   }
   if (a.type === 'goto') {
     await page.goto(a.url, { waitUntil: 'domcontentloaded', timeout: 20000 });
+    await dismissCookies(page);
     return snapshot(page);
   }
   if (a.type === 'reload') {

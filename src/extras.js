@@ -64,7 +64,7 @@ export async function dafYomi() {
   return it ? `הדף היומי היום: ${it.hebrew || it.title}` : null;
 }
 export async function parsha() {
-  const r = await fetch('https://www.hebcal.com/shabbat?cfg=json&latitude=31.78&longitude=35.22&tzid=Asia/Jerusalem&lg=he', { signal: AbortSignal.timeout(4000) });
+  const r = await fetch('https://www.hebcal.com/shabbat?cfg=json&latitude=31.6967&longitude=35.1197&tzid=Asia/Jerusalem&b=40&M=on&lg=he', { signal: AbortSignal.timeout(4000) });
   if (!r.ok) return null;
   const p = ((await r.json()).items || []).find((i) => i.category === 'parashat');
   return p ? `פרשת השבוע: ${p.hebrew || p.title}` : null;
