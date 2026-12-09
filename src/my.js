@@ -205,6 +205,36 @@ ${isDonor(phone) ? '' : `<div class="card"><h2>תומכי הקו</h2><p>מי ש�
       back(res, `החיבור נכשל: ${String(e.message).slice(0, 140)}`);
     }
   });
+  // בדיקת חיבור: אילו שירותי גוגל באמת עונים בחשבון המחובר (קריאה בלבד, מציג רק קודי מצב)
+  app.get('/my/gs-selftest', async (req, res) => {
+    const p = me(req);
+    if (!p) return res.status(403).send('forbidden');
+    const g = users.getGScript(p);
+    if (!g) return res.type('text/plain; charset=utf-8').send('לא מחובר');
+    const T = {
+      'ג׳ימייל': 'https://gmail.googleapis.com/gmail/v1/users/me/profile',
+      'יומן': 'https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=1',
+      'דרייב': 'https://www.googleapis.com/drive/v3/about?fields=user',
+      'אנשי קשר': 'https://people.googleapis.com/v1/people/me/connections?personFields=names&pageSize=1',
+      'משימות': 'https://tasks.googleapis.com/tasks/v1/users/@me/lists?maxResults=1',
+      'מסמכים': 'https://docs.googleapis.com/v1/documents/x',
+      'גיליונות': 'https://sheets.googleapis.com/v4/spreadsheets/x',
+      'מצגות': 'https://slides.googleapis.com/v1/presentations/x',
+      'טפסים': 'https://forms.googleapis.com/v1/forms/x',
+      'יוטיוב': 'https://www.googleapis.com/youtube/v3/channels?part=id&mine=true',
+    };
+    const lines = await Promise.all(Object.entries(T).map(async ([k, u]) => {
+      try {
+        const r = await gs.api(g, 'get', u);
+        // 403 עם סיבת הרשאה = חסר היקף הרשאה. 404/400 על מזהה לא קיים = השירות נגיש
+        const perm = r.status === 401 || (r.status === 403 && /scope|permission|insufficient|SERVICE_DISABLED|has not been used/i.test(JSON.stringify(r.data)));
+        return `${k}: ${perm ? 'חסרה הרשאה' : r.status >= 200 && r.status < 500 ? 'עובד' : 'שגיאה ' + r.status} (${r.status})`;
+      } catch (e) {
+        return `${k}: אין מענה (${String(e.message).slice(0, 40)})`;
+      }
+    }));
+    res.type('text/plain; charset=utf-8').send(lines.join('\n'));
+  });
   app.get('/my/gs-status', (req, res) => {
     const p = me(req);
     res.set('cache-control', 'no-store').send(p && users.getGScript(p) ? '1' : '0');
