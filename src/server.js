@@ -826,6 +826,25 @@ async function hear(call, prompt, kind) {
 
 // אם המתקשר אמר "תלחץ על X" ו-X הוא בדיוק שם של כפתור או קישור בדף, לוחצים מיד בלי לשאול את ה-AI
 const nrm = (s) => String(s || '').replace(/[^\p{L}\p{N} ]/gu, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+// פקודות גלילה ורענון שברור מה הן, בלי לשאול את ה-AI
+function quickPageCmd(cmd) {
+  const c = String(cmd).replace(/[?.!,]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (/^(תרד|רד|תגלול|גלול|תגלול למטה|גלול למטה|תרד למטה|עוד למטה|הלאה)$/.test(c)) return { action: 'scroll', dir: 'down' };
+  if (/^(תעלה|עלה|תגלול למעלה|גלול למעלה|תעלה למעלה)$/.test(c)) return { action: 'scroll', dir: 'up' };
+  if (/^(תעלה|לך|תחזור|תרד)? ?(לראש הדף|להתחלה|לתחילת הדף|למעלה)$/.test(c)) return { action: 'scroll', dir: 'top' };
+  if (/^(תרד|לך|תגלול)? ?(לסוף הדף|לסוף|לתחתית|לתחתית הדף)$/.test(c)) return { action: 'scroll', dir: 'bottom' };
+  if (/^(תרענן|רענן|תטען מחדש|טען מחדש)( את הדף)?$/.test(c)) return { action: 'reload' };
+  if (/^(מה יש בדף|מה אפשר לעשות|תקריא את הכפתורים|מה הכפתורים|אילו כפתורים יש|מה יש לעשות כאן)$/.test(c)) return { action: 'list' };
+  return null;
+}
+
+// הקראה קצרה של מה שאפשר לעשות בדף עכשיו
+function briefElements(page, n = 8) {
+  const els = (page.els || []).slice(0, n);
+  if (!els.length) return 'לא רואה כפתורים או שדות בחלק הזה של הדף. אפשר לומר תרד';
+  return `אפשר ללחוץ על: ${els.map((e) => `${e.kind === 'שדה' ? 'שדה ' : ''}${e.text}`).join(', ')}. מה לעשות?`;
+}
+
 function directClick(page, cmd) {
   const m = String(cmd).match(/^\s*(?:תלחץ|לחץ|תלחצי|תקיש|תיכנס|כנס|תפתח|פתח)\s+(?:על\s+|ל|את\s+)?(.{2,60})$/);
   if (!m) return null;
@@ -913,39 +932,83 @@ async function browseLive(call, startUrl) {
         }
         continue;
       }
-      const act = directClick(page, cmd) || (await waitFor(call, ai.agent(page, cmd, history, persona)));
+      let act = directClick(page, cmd) || quickPageCmd(cmd) || (await waitFor(call, ai.agent(page, cmd, history, persona)));
       let note = '';
+      let steps = 0;
       try {
-        if (act.action === 'click') {
-          logAnswer(call.phone, 'העוזר לחץ', act.title);
-          const before = page.url;
-          page = { ...(await waitFor(call, web.act(id, { type: 'click', index: act.index }))), interactive: true };
-          if (page.url !== before) depth++;
-          note = await waitFor(call, ai.pageGuide(page, persona));
-        } else if (act.action === 'fill') {
-          logAnswer(call.phone, 'העוזר כתב בשדה', act.text);
-          const before = page.url;
-          page = { ...(await waitFor(call, web.act(id, { type: 'fill', index: act.index, text: act.text, submit: act.submit }))), interactive: true };
-          if (page.url !== before) depth++;
-          note = act.submit ? await waitFor(call, ai.pageGuide(page, persona)) : `כתבתי ${act.text}. מה עכשיו?`;
-        } else if (act.action === 'back') {
-          if (depth <= 0) {
-            await speak(call, 'יוצא מהאתר');
-            return;
+        while (true) {
+          steps++;
+          let again = false;
+          if (act.action === 'click') {
+            logAnswer(call.phone, 'העוזר לחץ', act.title);
+            const before = page.url;
+            page = { ...(await waitFor(call, web.act(id, { type: 'click', index: act.index }))), interactive: true };
+            if (page.url !== before) depth++;
+            again = act.more;
+            note = again ? '' : await waitFor(call, ai.pageGuide(page, persona));
+          } else if (act.action === 'fill') {
+            logAnswer(call.phone, 'העוזר כתב בשדה', act.text);
+            const before = page.url;
+            page = { ...(await waitFor(call, web.act(id, { type: 'fill', index: act.index, text: act.text, submit: act.submit }))), interactive: true };
+            if (page.url !== before) depth++;
+            again = act.more;
+            note = again ? '' : act.submit ? await waitFor(call, ai.pageGuide(page, persona)) : `כתבתי ${act.text}. מה עכשיו?`;
+          } else if (act.action === 'check') {
+            logAnswer(call.phone, act.value ? 'העוזר סימן' : 'העוזר ביטל סימון', act.title);
+            page = { ...(await waitFor(call, web.act(id, { type: 'check', index: act.index, value: act.value }))), interactive: true };
+            again = act.more;
+            note = again ? '' : 'בוצע. מה עוד?';
+          } else if (act.action === 'scroll') {
+            page = { ...(await waitFor(call, web.act(id, { type: 'scroll', dir: act.dir }))), interactive: true };
+            again = act.more;
+            note = again ? '' : `${act.dir === 'up' || act.dir === 'top' ? (page.atTop ? 'הגעתי לראש הדף. ' : '') : page.atBottom ? 'הגעתי לסוף הדף. ' : ''}${briefElements(page, 8)}`;
+          } else if (act.action === 'press') {
+            page = { ...(await waitFor(call, web.act(id, { type: 'press', key: act.key }))), interactive: true };
+            again = act.more;
+            note = again ? '' : await waitFor(call, ai.pageGuide(page, persona));
+          } else if (act.action === 'reload') {
+            page = { ...(await waitFor(call, web.act(id, { type: 'reload' }))), interactive: true };
+            note = await waitFor(call, ai.pageGuide(page, persona));
+          } else if (act.action === 'goto') {
+            const url = findShortcut(call, act.site)?.url || (await waitFor(call, ai.findSite(act.site)));
+            if (!url) {
+              note = 'לא מצאתי את האתר הזה';
+            } else {
+              logAnswer(call.phone, 'העוזר עבר לאתר', url);
+              page = { ...(await waitFor(call, web.act(id, { type: 'goto', url }))), interactive: true };
+              depth++;
+              again = act.more;
+              note = again ? '' : await waitFor(call, ai.pageGuide(page, persona));
+            }
+          } else if (act.action === 'list') {
+            note = briefElements(page, 15);
+          } else if (act.action === 'back') {
+            if (depth <= 0) {
+              await speak(call, 'יוצא מהאתר');
+              return;
+            }
+            depth--;
+            page = { ...(await waitFor(call, web.act(id, { type: 'back' }))), interactive: true };
+            note = await waitFor(call, ai.pageGuide(page, persona));
+          } else if (act.action === 'read') {
+            const from = act.from ? page.text.indexOf(act.from) : -1;
+            await speak(call, page.text.slice(Math.max(0, from)));
+            note = 'זהו. מה עוד?';
+          } else if (act.action === 'summary') {
+            note = await waitFor(call, ai.summarize(page.text));
+          } else if (act.action === 'search' && act.query) {
+            note = (await waitFor(call, ai.search(act.query, persona))).answer;
+          } else {
+            note = act.text || 'לא הבנתי, אפשר לומר במילים אחרות?';
           }
-          depth--;
-          page = { ...(await waitFor(call, web.act(id, { type: 'back' }))), interactive: true };
-          note = await waitFor(call, ai.pageGuide(page, persona));
-        } else if (act.action === 'read') {
-          const from = act.from ? page.text.indexOf(act.from) : -1;
-          await speak(call, page.text.slice(Math.max(0, from)));
-          note = 'זהו. מה עוד?';
-        } else if (act.action === 'summary') {
-          note = await waitFor(call, ai.summarize(page.text));
-        } else if (act.action === 'search' && act.query) {
-          note = (await waitFor(call, ai.search(act.query, persona))).answer;
-        } else {
-          note = act.text || 'לא הבנתי, אפשר לומר במילים אחרות?';
+          if (!again) break;
+          if (steps >= 6) {
+            note = `עשיתי ${steps} צעדים. ${await waitFor(call, ai.pageGuide(page, persona))}`;
+            break;
+          }
+          if (steps === 1) await speak(call, 'רגע, עובד על זה');
+          history.push({ role: 'model', text: `בוצע: ${act.action} ${act.title || act.text || ''}` });
+          act = await waitFor(call, ai.agent(page, `המשך במשימה שביקש המתקשר: ${cmd}. אם כבר הושלמה, החזר answer שמסכם מה נעשה`, history, persona));
         }
       } catch (e) {
         if (isControl(e)) throw e;

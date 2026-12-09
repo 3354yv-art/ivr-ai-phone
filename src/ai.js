@@ -89,6 +89,7 @@ export function quickRoute(text) {
   if (/^(תן לי )?קוד( כניסה)?( לאתר)?$/.test(c)) return { action: 'account', op: 'web_code' };
   if (/^תחבר( לי)?( את)? (חשבון )?(ה)?גוגל( שלי)?$/.test(c)) return { action: 'account', op: 'connect_google' };
   if (/^(תיכנס|כנס|תפתח|פתח) (ל)?(פורום )?(מתמחים טופ|מתמחים)$/.test(c)) return { action: 'forum' };
+  if ((m = c.match(/^(תיכנס|תכנס|כנס|תפתח|פתח|תיכנסי|תיקח אותי|קח אותי) (לי )?(ל|אל |את |ל-)?(אתר )(.+)$/)) || (m = String(text || '').trim().match(/^(תיכנס|תכנס|כנס|תפתח|פתח|קח אותי) (לי )?(ל-|ל ?|אל )?()([a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+(?:\/\S*)?)$/))) return { action: 'site', name: m[5].trim() };
   if ((m = c.match(/^(אני רוצה )?(ל)?(תירשם|תרשום אותי|להירשם|תעשה לי הרשמה|תפתח לי חשבון) (ל|ב|אל )?(.+)$/))) return { action: 'forum_account', mode: 'register', name: m[5] };
   if ((m = c.match(/^(אני רוצה )?(ל)?(תתחבר|תחבר אותי|להתחבר|תכניס אותי) (ל|ב|אל )?(.+)$/))) return { action: 'forum_account', mode: 'connect', name: m[5] };
   if ((m = c.match(/^תחפש (לי )?(בגוגל )?(.+?) (ו)?(תיכנס|תפתח) (לי )?(לשם|אליו|לאתר)( ו.*)?$/))) return { action: 'search', query: m[3], enter: true };
@@ -304,14 +305,29 @@ export async function agent(page, command, history = [], persona = '') {
 {"action":"back"} - כשביקש לחזור אחורה או לצאת מהדף
 {"action":"search","query":"..."} - כשביקש לחפש משהו אחר ברשת${page.interactive ? `
 {"action":"click","index":מספר} - ללחוץ על כפתור, קישור או רכיב מהרשימה (למשל "תלחץ על הוסף לסל", "תיכנס להתחברות")
-{"action":"fill","index":מספר שדה,"text":"מה לכתוב","submit":true/false} - לכתוב בשדה (למשל חיפוש באתר), ו-submit true כדי לשלוח אחרי הכתיבה` : ''}
+{"action":"fill","index":מספר שדה,"text":"מה לכתוב","submit":true/false} - לכתוב בשדה או לבחור ערך בתיבת בחירה (למשל חיפוש באתר), ו-submit true כדי לשלוח אחרי הכתיבה
+{"action":"check","index":מספר,"value":true/false} - לסמן או לבטל סימון של תיבת סימון
+{"action":"scroll","dir":"down|up|top|bottom"} - לגלול בדף (למשל "תרד למטה", "תעלה", "לסוף הדף")
+{"action":"press","key":"Enter|Escape|Tab|ArrowDown"} - ללחוץ על מקש
+{"action":"goto","site":"שם אתר או כתובת"} - לעבור לאתר אחר לגמרי
+{"action":"reload"} - לרענן את הדף
+{"action":"list"} - כשביקש לשמוע מה יש לעשות בדף: אילו כפתורים, קישורים ושדות
+בבקשה שדורשת כמה צעדים (למשל "תחפש נעליים ותכנס לראשון"), בצע רק את הצעד הראשון והוסף לפעולה "more":true, ואחריו תקבל את הדף החדש ותמשיך. כשהמשימה הושלמה אל תוסיף more.` : ''}
 אם אין בדף מה שביקש, החזר answer שמסביר בקצרה מה כן יש.` + rp() + (persona ? ` על המתקשר: ${persona}` : '') },
     { role: 'user', content: `כותרת הדף: ${page.title}\nתוכן הדף: ${page.text.slice(0, 3500)}\n\nקישורים:\n${links}\n\nהשיחה עד עכשיו:\n${histText(history)}\n\nהמתקשר אמר עכשיו: ${command}` },
   ], 220);
   const j = parseJson(out);
   if (!j) return { action: 'answer', text: out ? String(out).slice(0, 400) : 'לא הבנתי, אפשר לומר במילים אחרות?' };
-  if (page.interactive && (j.action === 'click' || j.action === 'open')) return { action: 'click', index: Number(j.index), title: (page.allLinks || [])[Number(j.index) - 1]?.text || '' };
-  if (page.interactive && j.action === 'fill') return { action: 'fill', index: Number(j.index), text: String(j.text || ''), submit: !!j.submit };
+  const more = !!j.more;
+  const valid = (i) => Number.isInteger(Number(i)) && (page.els || []).some((e) => e.i === Number(i));
+  if (page.interactive && (j.action === 'click' || j.action === 'open')) return valid(j.index) ? { action: 'click', index: Number(j.index), title: (page.els || []).find((e) => e.i === Number(j.index))?.text || '', more } : { action: 'answer', text: 'לא מצאתי בדף את הרכיב הזה. אפשר לומר מה כתוב עליו?' };
+  if (page.interactive && j.action === 'fill') return valid(j.index) ? { action: 'fill', index: Number(j.index), text: String(j.text || ''), submit: !!j.submit, more } : { action: 'answer', text: 'לא מצאתי את השדה הזה בדף' };
+  if (page.interactive && j.action === 'check') return valid(j.index) ? { action: 'check', index: Number(j.index), value: j.value !== false, title: (page.els || []).find((e) => e.i === Number(j.index))?.text || '', more } : { action: 'answer', text: 'לא מצאתי את התיבה הזאת בדף' };
+  if (page.interactive && j.action === 'scroll') return { action: 'scroll', dir: ['up', 'top', 'bottom'].includes(j.dir) ? j.dir : 'down', more };
+  if (page.interactive && j.action === 'press') return { action: 'press', key: String(j.key || 'Enter'), more };
+  if (page.interactive && j.action === 'goto') return j.site ? { action: 'goto', site: String(j.site), more } : { action: 'answer', text: 'לאיזה אתר?' };
+  if (page.interactive && j.action === 'reload') return { action: 'reload' };
+  if (page.interactive && j.action === 'list') return { action: 'list' };
   if (j.action === 'open') {
     const l = (page.allLinks || page.links)[Number(j.index) - 1];
     return l ? { action: 'open', url: l.url, title: l.text } : { action: 'answer', text: 'לא מצאתי קישור כזה בדף' };
