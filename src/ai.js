@@ -183,23 +183,40 @@ export async function fixQuery(q) {
 // תשובות זהות נשמרות 10 דקות כדי לענות מיד.
 // מנוע חיפוש מקומי (SearXNG) שרץ על השרת ומשלב כמה מנועי חיפוש. בכשל חוזרים לחיפוש הרגיל, ומנסים שוב אחרי דקה
 let searxBlockedUntil = 0;
-async function searxSearch(query) {
-  const u = `${cfg.searxUrl}/search?format=json&language=he&safesearch=1&q=${encodeURIComponent(query)}`;
-  const r = await fetch(u, { signal: AbortSignal.timeout(3500) });
+const hostName = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
+// חיפוש חדשות: קטגוריית החדשות של המנוע, מהשבוע האחרון. עמוד נוסף: pageno
+async function searxSearch(query, { news = false, page = 1 } = {}) {
+  const extra = news ? '&categories=news&time_range=week' : '';
+  const u = `${cfg.searxUrl}/search?format=json&language=he&safesearch=1&pageno=${page}${extra}&q=${encodeURIComponent(query)}`;
+  const r = await fetch(u, { signal: AbortSignal.timeout(3800) });
   if (!r.ok) throw new Error(`searx ${r.status}`);
   const j = await r.json();
-  return (j.results || []).slice(0, 6).map((x) => ({ title: x.title || '', url: x.url || '', snippet: x.content || '' })).filter((x) => x.title);
+  const seen = new Set();
+  const out = [];
+  for (const x of j.results || []) {
+    if (!x.title || !x.url) continue;
+    const key = `${hostName(x.url)}|${String(x.title).slice(0, 30)}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ title: x.title, url: x.url, snippet: x.content || '' });
+    if (out.length >= 8) break;
+  }
+  return out;
 }
+export const isNewsQuery = (q) => /חדשות|עדכונים אחרונים|מה קרה|מה חדש ב|כותרות/.test(q);
 
-export async function search(query, persona = '') {
+export async function search(query, persona = '', opts = {}) {
   if (legacy) return gemini.search(query);
-  const key = `${query}|${persona}`.trim().toLowerCase();
+  const news = opts.news ?? isNewsQuery(query);
+  const page = opts.page || 1;
+  const key = `${query}|${persona}|${news ? 'n' : ''}${page}`.trim().toLowerCase();
   const hit = cached(key);
   if (hit) return hit;
   let google = [];
   if (cfg.searxUrl && Date.now() >= searxBlockedUntil) {
     try {
-      google = await searxSearch(query);
+      google = await searxSearch(query, { news, page });
+      if (!google.length && news) google = await searxSearch(query, { page });
       if (!google.length) searxBlockedUntil = Date.now() + 15000;
     } catch {
       searxBlockedUntil = Date.now() + 60000;

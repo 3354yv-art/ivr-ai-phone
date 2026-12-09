@@ -250,6 +250,11 @@ export class Forum {
     }
     try { return JSON.parse(t).response; } catch { return {}; }
   }
+  // שליחת קישור לאיפוס סיסמה למייל של החשבון
+  async resetPassword(email) {
+    await this.write('/api/password-reset', { email });
+    return true;
+  }
   reply(tid, content) {
     return this.write(`/api/v3/topics/${tid}`, { content });
   }

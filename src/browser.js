@@ -72,7 +72,7 @@ async function snapshot(page) {
       if (!label && !isField) continue;
       const i = els.length + 1;
       el.setAttribute('data-ivr', String(i));
-      els.push({ i, kind: isField ? (tag === 'select' ? 'בחירה' : 'שדה') : tag === 'a' ? 'קישור' : 'כפתור', text: label || (isField ? 'שדה טקסט' : ''), href: tag === 'a' ? el.href : '' });
+      els.push({ i, ftype: type, kind: isField ? (tag === 'select' ? 'בחירה' : 'שדה') : tag === 'a' ? 'קישור' : 'כפתור', text: label || (isField ? 'שדה טקסט' : ''), href: tag === 'a' ? el.href : '' });
     }
     const main = document.querySelector('main, article, [role=main]') || document.body;
     return { title: document.title, text: (main.innerText || '').replace(/\n{2,}/g, '\n').trim().slice(0, 12000), els };

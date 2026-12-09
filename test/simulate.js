@@ -280,6 +280,10 @@ check('התאמה אישית: נשמר מהאיזור האישי ומ"תזכור
   check('ניהול חשבון בקול: סטטוס, סיסמה ומחיקת זיכרון', said(AC.transcript, 'חשבון גוגל') && said(AC.transcript, 'הסיסמה נקבעה') && users2.checkWebPassword('0501234567', 'newpass1'));
   const XT = await drive('callXt', ['1', 'כמה זה 15 כפול 7', 'תרשום לי פתק לקנות חלב', 'תוסיף לרשימת קניות לחם', 'תקריא את רשימת הקניות', 'תקריא את הפתקים', 'די', '0']);
   check('יכולות חדשות: מחשבון, פתקים ורשימת קניות', said(XT.transcript, '105') && said(XT.transcript, 'רשמתי פתק') && said(XT.transcript, 'לחם'));
+  const SR = await drive('callSr', ['2', '1', 'אבטיח', 'תקריא תוצאות', 'תסכם את הראשון', 'עוד תוצאות', 'די', '0']);
+  check('חיפוש: הקראת תוצאות, סיכום תוצאה ועוד תוצאות', said(SR.transcript, 'מאתר') && SR.transcript.length > 5);
+  const { isNewsQuery } = await import('../src/ai.js');
+  check('חיפוש חדשות מזוהה', isNewsQuery('תחפש חדשות על הבחירות') && !isNewsQuery('מה זה אבטיח'));
   // פקודות קוליות על שירותי גוגל דרך הפעולה הכללית api
   globalThis.__gscript = (action, args) => {
     if (action === 'unread') return [{ id: 'm1', from: 'דוד <d@x.com>', subject: 'פגישה מחר', text: 'נפגשים בשעה עשר' }, { id: 'm2', from: 'משה <m@x.com>', subject: 'שלום', text: 'מה נשמע' }];

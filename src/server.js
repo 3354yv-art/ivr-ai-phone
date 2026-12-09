@@ -251,6 +251,8 @@ async function chatMode(call, opts = {}) {
   const persona = () => users.personaOf(call.phone);
   let prompt = opts.prompt || (call.chatHintGiven ? 'כן?' : 'דברו אחרי הצליל, ובסיום הקישו סולמית');
   let sources = [];
+  let lastQuery = '';
+  let searchPage = 1;
   call.chatHintGiven = true;
   let silent = 0;
   let last = '';
@@ -383,6 +385,35 @@ async function chatMode(call, opts = {}) {
       await speak(call, `מצאתי ב: ${sources.slice(0, 4).map((s, i) => `${i + 1}, ${s.title}`).join('. ')}. כדי להיכנס, אמרו למשל תיכנס לראשון`);
       continue;
     }
+    if (sources.length && /^\s*(תקריא|תקרא|תשמיע|מה)\s*(לי\s*)?(את\s*)?(ה)?תוצאות\s*[?.!]*\s*$/.test(q)) {
+      await speak(call, `${sources.slice(0, 6).map((x, i) => `${i + 1}, ${x.title}, מאתר ${hostOf(x.url).replace(/\./g, ' נקודה ')}`).join('. ')}. כדי לשמוע תוכן של תוצאה אמרו למשל תסכם את השנייה, ואם רוצים להיכנס, תיכנס לשלישית`);
+      continue;
+    }
+    const sum = sources.length && q.match(/^\s*(?:תסכם|תקריא|תקרא|ספר לי על|מה כתוב ב)[^\d]{0,12}(ראשונ|שני|שלישי|רביעי|חמישי|1|2|3|4|5)/);
+    if (sum) {
+      const n = { ראשונ: 0, שני: 1, שלישי: 2, רביעי: 3, חמישי: 4, 1: 0, 2: 1, 3: 2, 4: 3, 5: 4 }[sum[1]];
+      if (sources[n]) {
+        let t = 'לא הצלחתי לקרוא את הדף הזה';
+        try {
+          const pg = await waitFor(call, fetchPage(sources[n].url));
+          t = await waitFor(call, ai.summarize(pg.text));
+        } catch (e) {
+          if (isControl(e)) throw e;
+        }
+        history.push({ role: 'user', text: q }, { role: 'model', text: t });
+        last = t;
+        await sayThenListen(`${t}. אפשר לבקש תסכם את התוצאה הבאה, או תיכנס אליה`);
+        continue;
+      }
+    }
+    if (lastQuery && /^\s*(עוד תוצאות|תחפש עוד|עוד חיפוש|תמשיך לחפש|עוד מקורות|תראה עוד)\s*[?.!]*\s*$/.test(q)) {
+      searchPage++;
+      const more = await waitFor(call, ai.search(lastQuery, persona(), { page: searchPage }));
+      sources = more.sources || [];
+      last = more.answer;
+      await sayThenListen(`${more.answer}${sources.length ? '. אפשר לומר תקריא תוצאות' : ''}`);
+      continue;
+    }
     const always = opts.forceSearch || users.getSettings(call.phone).alwaysSearch !== false;
     const r = await waitFor(call, ai.chat(history, q, persona(), true, always));
     let privateAnswer = false;
@@ -396,6 +427,8 @@ async function chatMode(call, opts = {}) {
         const res = await waitFor(call, ai.search(await waitFor(call, ai.fixQuery(r.query || q)), persona()));
         answer = res.answer;
         sources = res.sources || [];
+        lastQuery = r.query || q;
+        searchPage = 1;
         if (r.enter === true && /מתמחים|mitmachim/i.test(r.query || q)) {
           await forumMode(call, 'mitmachim.top');
           answer = 'חזרנו. מחכה להוראות';
@@ -804,6 +837,48 @@ function directClick(page, cmd) {
 }
 
 // דפדפן אמיתי: העוזר לוחץ על כפתורים וממלא שדות
+// התחברות לאתר כללי בדפדפן: ממלא שם משתמש וסיסמה בשדות הדף. פרטים שמורים נלקחים אוטומטית, ואחרת מקלידים בטלפון
+async function siteLogin(call, id, page) {
+  const fields = (page.els || []).filter((e) => e.kind === 'שדה');
+  const pass = fields.find((e) => e.ftype === 'password');
+  if (!pass) {
+    await speak(call, 'לא מצאתי בדף הזה שדה סיסמה. צריך להגיע קודם לדף ההתחברות');
+    return null;
+  }
+  const userField = [...fields].reverse().find((e) => e.i < pass.i && e.ftype !== 'password');
+  const host = hostOf(page.url);
+  let creds = call.phone ? users.getSiteAccount(call.phone, host) : null;
+  let fresh = false;
+  if (!creds) {
+    if (!call.phone) {
+      await speak(call, 'אי אפשר להתחבר לאתר משיחה ממספר חסוי');
+      return null;
+    }
+    const kb = { typing_playback_mode: 'EmailKeyboard', min_digits: 1, sec_wait: 40, allow_empty: true, empty_val: 'None' };
+    const u = await call.read([await say(call, 'הקלידו את שם המשתמש או המייל לאתר, ובסיום סולמית')], 'tap', kb);
+    if (!u || u === 'None') return null;
+    const p = await call.read([await say(call, 'עכשיו הקלידו את הסיסמה, ובסיום סולמית')], 'tap', kb);
+    if (!p || p === 'None') return null;
+    creds = { username: String(u).trim(), password: String(p) };
+    fresh = true;
+  }
+  let next = page;
+  if (userField) next = { ...(await waitFor(call, web.act(id, { type: 'fill', index: userField.i, text: creds.username }))), interactive: true };
+  const pf = (next.els || []).filter((e) => e.kind === 'שדה' && e.ftype === 'password')[0] || pass;
+  next = { ...(await waitFor(call, web.act(id, { type: 'fill', index: pf.i, text: creds.password, submit: true }))), interactive: true };
+  const stillLogin = (next.els || []).some((e) => e.kind === 'שדה' && e.ftype === 'password');
+  if (fresh && !stillLogin && call.phone) {
+    const keep = await ask(call, 'נראה שהתחברתי. לשמור את הפרטים לפעם הבאה, הקישו 1. לא לשמור, 2', [1, 2], { sec_wait: 7, allow_empty: true, empty_val: '2' });
+    if (keep === '1') {
+      users.setSiteAccount(call.phone, host, creds.username, creds.password);
+      await speak(call, 'נשמר. בפעם הבאה אפשר לומר רק תתחבר');
+    }
+  } else if (stillLogin) {
+    await speak(call, 'נראה שההתחברות לא הצליחה, אולי הפרטים לא נכונים');
+  }
+  return next;
+}
+
 async function browseLive(call, startUrl) {
   const id = String(call.callId || call.phone || Math.random());
   const persona = users.personaOf(call.phone);
@@ -821,6 +896,7 @@ async function browseLive(call, startUrl) {
     const guide = await waitFor(call, ai.pageGuide(page, persona));
     history.push({ role: 'model', text: guide });
     await speak(call, guide);
+    if (call.phone && users.getSiteAccount(call.phone, hostOf(page.url)) && (page.els || []).some((e) => e.ftype === 'password')) await speak(call, 'יש לי פרטי התחברות שמורים לאתר הזה. כדי להתחבר, אמרו תתחבר');
     while (true) {
       if (isForumHost(hostOf(page.url))) {
         await forumMode(call, hostOf(page.url));
@@ -829,6 +905,14 @@ async function browseLive(call, startUrl) {
       const cmd = await hear(call, 'אני מקשיב', 'פקודה לסוכן');
       if (cmd === null) return;
       history.push({ role: 'user', text: cmd });
+      if (/^\s*(תתחבר|התחבר|תתחבר בשבילי|תכניס את הפרטים שלי|תמלא את הפרטים שלי|תמלא פרטי התחברות)\s*[?.!]*\s*$/.test(cmd)) {
+        const after = await siteLogin(call, id, page);
+        if (after) {
+          page = after;
+          await speak(call, await waitFor(call, ai.pageGuide(page, persona)));
+        }
+        continue;
+      }
       const act = directClick(page, cmd) || (await waitFor(call, ai.agent(page, cmd, history, persona)));
       let note = '';
       try {
@@ -976,8 +1060,30 @@ async function forumConnect(call, host) {
       return speak(call, `החשבון חובר בהצלחה, בתור ${me.username || user}`);
     } catch (e) {
       if (isControl(e)) throw e;
-      await speak(call, 'ההתחברות נכשלה. כנראה שם המשתמש או הסיסמה לא נכונים. אפשר לנסות שוב, או לחבר באיזור האישי באתר');
+      const nx = await ask(call, 'ההתחברות נכשלה. כנראה שם המשתמש או הסיסמה לא נכונים. לניסיון נוסף הקישו 1. אם שכחתם סיסמה, הקישו 2 ונשלח קישור לאיפוס למייל. לחזרה, 0', [0, 1, 2], { sec_wait: 8, allow_empty: true, empty_val: '0' });
+      if (nx === '2') {
+        await forumReset(call, host);
+        return;
+      }
+      if (nx !== '1') return;
     }
+  }
+}
+
+// איפוס סיסמה בפורום: מקלידים את המייל של החשבון, והפורום שולח אליו קישור
+async function forumReset(call, host) {
+  const name = FORUMS[host] || host;
+  const kb = { typing_playback_mode: 'EmailKeyboard', min_digits: 1, sec_wait: 40, allow_empty: true, empty_val: 'None' };
+  const t = await call.read([await say(call, `הקלידו את כתובת המייל של החשבון ב${name}, באנגלית, ובסיום סולמית`)], 'tap', kb);
+  const email = t && t !== 'None' ? String(t).trim().toLowerCase() : '';
+  if (!EMAIL_RE.test(email)) return speak(call, 'הכתובת לא נראית תקינה, לא נשלח כלום');
+  try {
+    const f = new (await import('./nodebb.js')).Forum(host);
+    await waitFor(call, f.resetPassword(email));
+    await speak(call, `אם יש חשבון עם הכתובת הזו, נשלח אליה מייל מ${name} עם קישור לבחירת סיסמה חדשה. אחרי שתבחרו סיסמה, חזרו וחברו את החשבון בטלפון`);
+  } catch (e) {
+    if (isControl(e)) throw e;
+    await speak(call, 'לא הצלחתי לשלוח בקשת איפוס כרגע');
   }
 }
 
