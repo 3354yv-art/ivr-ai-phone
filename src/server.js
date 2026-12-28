@@ -18,6 +18,8 @@ import { sendLoginEmail } from './notify.js';
 import { addPoolRoutes, allKeys, isDonor } from './pool.js';
 import { withCaller } from './ctx.js';
 import * as gscript from './gscript.js';
+import * as gchat from './gchat.js';
+import { addKeyRoutes } from './keyspage.js';
 import { voiceFile, googleVoiceOn, DEFAULT_VOICE, RATES, VOICES, VOICE_CATS, voicesIn, catOf } from './voice.js';
 import { getSetting, setSetting as setLineSetting, addRule, listRules, removeRule } from './rules.js';
 import { addMyRoutes } from './my.js';
@@ -415,7 +417,12 @@ async function chatMode(call, opts = {}) {
       continue;
     }
     const always = opts.forceSearch || users.getSettings(call.phone).alwaysSearch !== false;
-    const r = await waitFor(call, ai.chat(history, q, persona(), true, always));
+    // שיחה פשוטה עם AI: בלי פעולות בחשבון, רק שאלות ותשובות
+    if (opts.plain && /^(די|תפריט|יציאה|ביי|זהו|תודה זהו)[\s.!?]*$/.test(qq)) {
+      await speak(call, 'חוזרים לתפריט');
+      return;
+    }
+    const r = opts.plain ? { text: await waitFor(call, ai.chat(history, q, persona(), false, false)) } : await waitFor(call, ai.chat(history, q, persona(), true, always));
     let privateAnswer = false;
     history.push({ role: 'user', text: q });
     let answer = '';
@@ -664,6 +671,42 @@ async function chatMode(call, opts = {}) {
         } catch (e) {
           if (isControl(e)) throw e;
           answer = `לא הצלחתי לגשת למייל: ${String(e.message).slice(0, 80)}`;
+        }
+        break;
+      }
+      // גוגל צ'אט מתוך השיחה: רשימת שיחות, הקראה, ושליחה (תמיד עם אישור)
+      case 'chat_list':
+      case 'chat_open':
+      case 'chat_send': {
+        const g = users.getGScript(call.phone);
+        if (!g) {
+          answer = 'בשביל הצ׳אט צריך לחבר את חשבון הגוגל. אפשר לחבר מהתפריט הראשי: איזור אישי בהקשה 6, ואז 2 ו-1';
+          break;
+        }
+        privateAnswer = true;
+        try {
+          if (r.action === 'chat_list' || !call.chatList) call.chatList = await waitFor(call, gchat.spaces(g, 9));
+          const list = call.chatList || [];
+          const pick = r.name ? gchat.findByName(list, r.name) : list[Math.max(0, Number(r.index || 1) - 1)];
+          if (r.action === 'chat_list') {
+            const nu = list.filter((x) => x.unread).length;
+            answer = list.length ? `${nu ? `יש ${nu} שיחות עם הודעות חדשות. ` : ''}${list.map((x, i) => `${i + 1}, ${x.name}${x.unread ? ', חדש' : ''}`).join('. ')}. אפשר לומר למשל תקריא את השיחה עם דוד, או תשלח לשני ש...` : 'אין שיחות בצ׳אט';
+          } else if (!pick) answer = 'לא מצאתי את השיחה הזו ברשימה';
+          else if (r.action === 'chat_open') {
+            const ms = await waitFor(call, gchat.messages(g, pick.id, 6));
+            gchat.markRead(g, pick.id);
+            answer = ms.length ? `השיחה עם ${pick.name}. ${ms.map((m) => `${m.self ? 'אתה כתבת' : `${m.who} כתב`}: ${m.text}`).join('. ')}` : 'אין הודעות בשיחה הזו';
+          } else if (!r.text) answer = 'לא הבנתי מה לשלוח';
+          else {
+            const ok = await ask(call, `לשלוח ל${pick.name}: ${r.text}. לשליחה הקישו 1, לביטול 2`, [1, 2], { sec_wait: 10 });
+            if (ok === '1') {
+              await waitFor(call, gchat.send(g, pick.id, r.text));
+              answer = 'ההודעה נשלחה';
+            } else answer = 'בוטל, לא נשלח';
+          }
+        } catch (e) {
+          if (isControl(e)) throw e;
+          answer = e.code === 'scope' ? 'הצ׳אט עוד לא מאושר בחשבון שלך. צריך לפתוח שוב את קישור החיבור ולאשר' : `לא הצלחתי לגשת לצ׳אט: ${String(e.message).slice(0, 80)}`;
         }
         break;
       }
@@ -1546,6 +1589,7 @@ async function registerFlow(call) {
     return;
   }
   await speak(call, 'המייל שלך עדיין לא מחובר. נחבר אותו עכשיו');
+  if (cfg.gsWebApp) return connectGoogleFlow(call);
   const how = await ask(call, 'לחיבור מיידי בהקשת כתובת הג׳ימייל וסיסמת אפליקציה הקש 1, לקבלת קישור במייל הקש 2, לביטול הקש 0', [0, 1, 2], { sec_wait: 10, allow_empty: true, empty_val: '0' });
   if (how === '1') return appPasswordFlow(call);
   if (how !== '2') return;
@@ -1576,7 +1620,7 @@ async function appPasswordFlow(call) {
       continue;
     }
     users.setAppPassword(call.phone, email, pass);
-    await speak(call, 'הג׳ימייל חובר בהצלחה. אפשר לשמוע את ההודעות מהתפריט הראשי בהקשת 3');
+    await speak(call, 'הג׳ימייל חובר בהצלחה. אפשר לשמוע את ההודעות מהתפריט הראשי בהקשה 1');
     return;
   }
 }
@@ -1635,7 +1679,8 @@ async function mailModeInner(call) {
   if (!prov) return registerFlow(call);
   const msgs = await waitFor(call, prov.unread(5));
   if (!msgs.length) {
-    await speak(call, 'אין הודעות חדשות');
+    const c = await ask(call, 'אין הודעות חדשות. למייל חדש הקישו 1, לחזרה 0', [0, 1], { sec_wait: 7, allow_empty: true, empty_val: '0' });
+    if (c === '1') await composeFlow(call);
     return;
   }
   await speak(call, `יש ${msgs.length} הודעות חדשות`);
@@ -1643,13 +1688,15 @@ async function mailModeInner(call) {
     const m = msgs[i];
     let stay = true;
     while (stay) {
-      const c = await ask(call, `הודעה ${i + 1} מאת ${m.from}, בנושא ${m.subject}. לשמיעת ההודעה הקש 1, למענה בהקלטה הקש 2, להודעה הבאה הקש 3, לתפריט הראשי הקש 0`, [0, 1, 2, 3], { sec_wait: 8, allow_empty: true, empty_val: '3' });
+      const c = await ask(call, `הודעה ${i + 1} מאת ${m.from}, בנושא ${m.subject}. לשמיעה הקישו 1, למענה 2, להודעה הבאה 3, למייל חדש 7, לתפריט הראשי 0`, [0, 1, 2, 3, 7], { sec_wait: 8, allow_empty: true, empty_val: '3' });
       if (c === '0') return;
       if (c === '1') {
         await speak(call, m.text || 'ההודעה ריקה');
         prov.markRead(m.uid).catch(() => {});
       } else if (c === '2') {
         await replyFlow(call, prov, m);
+      } else if (c === '7') {
+        await composeFlow(call);
       } else {
         stay = false;
       }
@@ -1658,25 +1705,189 @@ async function mailModeInner(call) {
   await speak(call, 'אלו היו כל ההודעות החדשות');
 }
 
+// תשובות מוכנות: 4 משפטים קבועים שכל מתקשר יכול לשנות באיזור האישי
+const DEFAULT_REPLIES = ['תודה, קיבלתי', 'מאושר', 'אחזור אליך בהקדם', 'נא לתאם איתי טלפונית'];
+const repliesOf = (call) => {
+  const r = users.getSettings(call.phone).replies;
+  return DEFAULT_REPLIES.map((d, i) => (Array.isArray(r) && r[i]) || d);
+};
+
+// מקליט ומחזיר את ההקלטה עצמה (wav). עם withText גם מתמלל אותה
+async function recordWav(call, prompt, maxLen = 120, withText = false) {
+  const path = await call.read([await say(call, prompt)], 'record', { no_confirm_menu: false, min_length: 1, max_length: maxLen, file_name: `r${Date.now() % 100000000}` });
+  if (!path || path === 'None') return null;
+  const token = tokenFor(call);
+  const job = (async () => {
+    const wav = await downloadRecording(path, token);
+    deleteRecording(path, token);
+    const text = withText ? String((await ai.transcribe(wav)) || '').trim() : '';
+    return { wav, text };
+  })();
+  return waitFor(call, job);
+}
+
+// בוחר איך לכתוב את ההודעה: תשובה מוכנה, דיבור שהופך לטקסט, ההקלטה עצמה, או טקסט יחד עם ההקלטה.
+// מחזיר { text, wav } או null בביטול. audio=false כשאי אפשר לצרף הקלטה (צ'אט, או חיבור ישן)
+async function composeBody(call, audio = true) {
+  const rp = repliesOf(call);
+  const c = await ask(call, `לתשובה מוכנה הקישו 1, לדיבור שייכתב כטקסט 2${audio ? ', לשליחת ההקלטה עצמה 3, לטקסט יחד עם ההקלטה 4' : ''}, לביטול 0`, audio ? [0, 1, 2, 3, 4] : [0, 1, 2], { sec_wait: 9, allow_empty: true, empty_val: '0' });
+  if (c === '1') {
+    const n = await ask(call, `${rp.map((x, i) => `ל${x}, ${i + 1}`).join('. ')}. לביטול 0`, [0, 1, 2, 3, 4], { sec_wait: 9, allow_empty: true, empty_val: '0' });
+    return rp[Number(n) - 1] ? { text: rp[Number(n) - 1] } : null;
+  }
+  if (c === '2') {
+    for (let k = 0; k < 3; k++) {
+      const text = await listen(call, 'דברו אחרי הצליל, ובסיום הקישו סולמית', 90, null);
+      if (!text) {
+        await speak(call, 'לא שמעתי דבר');
+        return null;
+      }
+      const ok = await ask(call, `כתבתי: ${text}. לאישור הקישו 1, להקלטה מחדש 2, לביטול 0`, [0, 1, 2], { sec_wait: 10, allow_empty: true, empty_val: '0' });
+      if (ok === '1') return { text };
+      if (ok !== '2') return null;
+    }
+    return null;
+  }
+  if (c === '3' || c === '4') {
+    const r = await recordWav(call, 'הקליטו את ההודעה אחרי הצליל, ובסיום הקישו סולמית', 180, c === '4');
+    if (!r) return null;
+    return { text: c === '4' ? r.text || '' : '', wav: r.wav };
+  }
+  return null;
+}
+
 async function replyFlow(call, prov, m) {
-  let body = await listen(call, 'אמור את תוכן התשובה', 60, null);
+  const g = users.getGScript(call.phone);
+  const body = await composeBody(call, !!g);
+  if (!body) return speak(call, 'בוטל, לא נשלח');
+  if (body.wav) {
+    await waitFor(call, gscript.call(g.url, g.secret, 'replyAudio', { id: m.uid, body: body.text || 'מצורפת הודעה קולית', b64: body.wav.toString('base64') }));
+  } else await waitFor(call, prov.sendReply(m, body.text));
+  prov.markRead(m.uid).catch(() => {});
+  await speak(call, 'התשובה נשלחה');
+}
+
+// מייל חדש: כתובת בהקשה או איש קשר בדיבור, נושא בדיבור, ותוכן בכל אחת מהדרכים
+async function composeFlow(call) {
+  const g = users.getGScript(call.phone);
+  if (!g) return speak(call, 'שליחת מייל חדש עובדת עם חשבון גוגל מחובר. מחברים מהתפריט הראשי: איזור אישי בהקשה 6, ואז 2 ו-1');
+  const how = await ask(call, 'למי לשלוח? לאיש קשר בדיבור הקישו 1, להקשת כתובת מייל 2, לביטול 0', [0, 1, 2], { sec_wait: 8, allow_empty: true, empty_val: '0' });
+  let to = '';
+  if (how === '1') {
+    const name = await listen(call, 'אמרו את שם איש הקשר', 8, null);
+    if (!name) return speak(call, 'לא שמעתי');
+    const x = await waitFor(call, gscript.api(g, 'get', 'https://people.googleapis.com/v1/people:searchContacts?readMask=names,emailAddresses&query=' + encodeURIComponent(name)));
+    const hit = (x?.data?.results || []).map((h) => h.person).find((p) => p?.emailAddresses?.length);
+    if (!hit) return speak(call, `לא מצאתי לאיש הקשר ${name} כתובת מייל`);
+    to = hit.emailAddresses[0].value;
+    const ok = await ask(call, `לשלוח ל${hit.names?.[0]?.displayName || name}? לאישור 1, לביטול 0`, [0, 1], { sec_wait: 8, allow_empty: true, empty_val: '0' });
+    if (ok !== '1') return;
+  } else if (how === '2') {
+    const typed = await call.read([T('הקישו את כתובת המייל באנגלית, ובסיום סולמית')], 'tap', { typing_playback_mode: 'EmailKeyboard', min_digits: 1, sec_wait: 40, allow_empty: true, empty_val: 'None' });
+    to = String(typed || '').trim().toLowerCase();
+    if (!EMAIL_RE.test(to)) return speak(call, 'הכתובת לא תקינה');
+  } else return;
+  const subject = (await listen(call, 'אמרו את נושא המייל, או הקישו סולמית לדילוג', 15, null)) || '';
+  const body = await composeBody(call, true);
+  if (!body) return speak(call, 'בוטל, לא נשלח');
+  if (body.wav) await waitFor(call, gscript.call(g.url, g.secret, 'sendAudio', { to, subject, body: body.text || 'מצורפת הודעה קולית', b64: body.wav.toString('base64') }));
+  else await waitFor(call, gscript.call(g.url, g.secret, 'send', { to, subject, body: body.text }));
+  await speak(call, 'המייל נשלח');
+}
+
+// ---------- גוגל צ'אט ----------
+const chatErr = (e) => (e.code === 'scope' ? 'הצ׳אט עוד לא מאושר בחשבון שלך. צריך לפתוח שוב את קישור החיבור ולאשר את ההרשאות החדשות. אפשר לקבל קישור חדש מהתפריט הראשי: איזור אישי בהקשה 6, ואז 2 ו-1' : `לא הצלחתי לגשת לצ׳אט: ${String(e.message).slice(0, 80)}`);
+
+async function chatGoogleMode(call) {
+  call.noLog = true;
+  try {
+    const g = users.getGScript(call.phone);
+    if (!g) {
+      await speak(call, 'כדי להשתמש בצ׳אט צריך לחבר את חשבון הגוגל. נחבר אותו עכשיו');
+      return connectGoogleFlow(call);
+    }
+    while (true) {
+      let list;
+      try {
+        list = await waitFor(call, gchat.spaces(g, 9));
+      } catch (e) {
+        if (isControl(e)) throw e;
+        return speak(call, chatErr(e));
+      }
+      if (!list.length) return speak(call, 'אין עדיין שיחות בצ׳אט');
+      const nu = list.filter((x) => x.unread).length;
+      const c = await call.read([await say(call, `${nu ? `יש ${nu} שיחות עם הודעות חדשות. ` : ''}${list.map((x, i) => `ל${x.name}${x.unread ? ', חדש' : ''}, ${i + 1}`).join('. ')}. לחזרה, 0`)], 'tap', { max_digits: 1, min_digits: 1, sec_wait: 9, digits_allowed: [0, ...list.map((_, i) => i + 1)], allow_empty: true, empty_val: '0' });
+      const sp = list[Number(c) - 1];
+      if (!sp) return;
+      await chatSpace(call, g, sp);
+    }
+  } finally {
+    call.noLog = false;
+  }
+}
+
+async function chatSpace(call, g, sp) {
+  let n = 5;
   while (true) {
-    if (!body) {
-      await speak(call, 'לא שמעתי דבר, התשובה בוטלה');
-      return;
+    let ms;
+    try {
+      ms = await waitFor(call, gchat.messages(g, sp.id, n));
+    } catch (e) {
+      if (isControl(e)) throw e;
+      return speak(call, chatErr(e));
     }
-    const c = await ask(call, `התשובה שלך היא: ${body}. לשליחה הקש 1, להקלטה מחדש הקש 2, לביטול הקש 0`, [0, 1, 2], { sec_wait: 10, allow_empty: true, empty_val: '0' });
+    gchat.markRead(g, sp.id);
+    await speak(call, ms.length ? `השיחה עם ${sp.name}. ${ms.map((m) => `${m.self ? 'אתה כתבת' : `${m.who} כתב`}: ${m.text || 'הודעה בלי טקסט'}`).join('. ')}` : `אין הודעות בשיחה עם ${sp.name}`);
+    const c = await ask(call, 'לתשובה הקישו 1, לשמיעה שוב 2, להודעות קודמות 3, לרשימת השיחות 0', [0, 1, 2, 3], { sec_wait: 8, allow_empty: true, empty_val: '0' });
+    if (c === '0') return;
+    if (c === '3') n = Math.min(n + 5, 25);
     if (c === '1') {
-      await waitFor(call, prov.sendReply(m, body));
-      await speak(call, 'התשובה נשלחה');
-      return;
+      const body = await composeBody(call, false);
+      if (!body?.text) {
+        await speak(call, 'בוטל, לא נשלח');
+        continue;
+      }
+      try {
+        await waitFor(call, gchat.send(g, sp.id, body.text));
+        await speak(call, 'ההודעה נשלחה');
+      } catch (e) {
+        if (isControl(e)) throw e;
+        await speak(call, chatErr(e));
+      }
     }
-    if (c === '2') {
-      body = await listen(call, 'אמור את תוכן התשובה', 60, null);
+  }
+}
+
+// חיבור חשבון גוגל במייל: המתקשר מקיש את המייל שלו, מקבל קישור, לוחץ ומאשר. זה הכל
+async function connectGoogleFlow(call) {
+  if (!call.phone) return speak(call, 'אי אפשר לחבר חשבון משיחה ממספר חסוי');
+  if (!cfg.gsWebApp) {
+    const code = users.gsLinkCode(call.phone).split('').join(', ');
+    return speak(call, `קוד החיבור שלך הוא: ${code}. אחזור שוב: ${code}. נכנסים לאיזור האישי באתר ${spokenSite('my')}, ולוחצים על הקישור לחיבור חשבון גוגל`);
+  }
+  const link = `${cfg.gsWebApp}?phone=${encodeURIComponent(users.normPhone(call.phone))}&code=${encodeURIComponent(users.gsLinkCode(call.phone))}`;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const typed = await call.read([T('הקישו את כתובת הג׳ימייל שלכם באנגלית, ובסיום סולמית')], 'tap', { typing_playback_mode: 'EmailKeyboard', min_digits: 1, sec_wait: 40, allow_empty: true, empty_val: 'None' });
+    if (!typed || typed === 'None') return;
+    const email = String(typed).trim().toLowerCase();
+    if (!EMAIL_RE.test(email)) {
+      await speak(call, 'הכתובת לא נראית תקינה');
       continue;
     }
-    await speak(call, 'התשובה בוטלה');
-    return;
+    const c = await call.read([T('הכתובת שהוקשה היא'), ...spellEmail(email), T('לשליחת הקישור הקישו 1, להקשה מחדש 2, לביטול 0')], 'tap', { max_digits: 1, min_digits: 1, sec_wait: 10, digits_allowed: [0, 1, 2], allow_empty: true, empty_val: '0' });
+    if (c === '2') continue;
+    if (c !== '1') return;
+    try {
+      await waitFor(call, sendLoginEmail(email, link, {
+        subject: 'חיבור המייל והצ׳אט לקו הטלפון',
+        text: 'לחצו על הכפתור, בחרו את חשבון הגוגל שלכם ואשרו. זה הכל, ומאותו רגע הקו מזהה אתכם כשאתם מתקשרים.',
+        note: 'אם גוגל כותבת <b>"Google לא אימתה את האפליקציה"</b>: לוחצים על <b>"מתקדם"</b>, ואז על <b>"מעבר אל..."</b>, ובסוף על <b>"אישור"</b> או <b>"המשך"</b>.',
+      }));
+    } catch (e) {
+      if (isControl(e)) throw e;
+      return speak(call, 'שליחת המייל נכשלה. נסו שוב מאוחר יותר');
+    }
+    return speak(call, 'נשלח אליכם מייל. פותחים אותו, לוחצים על הכפתור, ומאשרים לגוגל. אחרי זה המייל והצ׳אט מוכנים, בלי שום דבר נוסף');
   }
 }
 
@@ -1691,14 +1902,9 @@ async function personalMode(call) {
     if (c === '1') {
       await historyMode(call);
     } else if (c === '2') {
-      const w = await ask(call, 'לחיבור חשבון גוגל, מייל יומן ודרייב, הקישו 1. לחיבור ג׳ימייל בסיסמת אפליקציה, 3. לחיבור החשבון במתמחים טופ, 2. לחזרה, 0', [0, 1, 2, 3], { sec_wait: 7, allow_empty: true, empty_val: '0' });
-      if (w === '1') {
-        if (!call.phone) await speak(call, 'אי אפשר לחבר חשבון משיחה ממספר חסוי');
-        else {
-          const code = users.gsLinkCode(call.phone).split('').join(', ');
-          await speak(call, `קוד החיבור שלך הוא: ${code}. אחזור שוב: ${code}. במחשב, נכנסים לאיזור האישי באתר ${spokenSite('my')}, לוחצים על הקישור לקובץ של העוזר, ויוצרים עותק. ממלאים את מספר הטלפון ואת הקוד, ולוחצים בתפריט למעלה, חיבור לקו, התחברות`);
-        }
-      } else if (w === '3') await registerFlow(call);
+      const w = await ask(call, 'לחיבור חשבון גוגל, מייל צ׳אט יומן ודרייב, בקישור שנשלח למייל, הקישו 1. לחיבור ג׳ימייל בסיסמת אפליקציה, 3. לחיבור החשבון במתמחים טופ, 2. לחזרה, 0', [0, 1, 2, 3], { sec_wait: 7, allow_empty: true, empty_val: '0' });
+      if (w === '1') await connectGoogleFlow(call);
+      else if (w === '3') await registerFlow(call);
       else if (w === '2') await forumConnect(call, 'mitmachim.top');
     } else if (c === '3') {
       if (!call.phone) {
@@ -1740,8 +1946,22 @@ async function settingsMode(call) {
   if (!call.phone) return speak(call, 'אי אפשר לשמור הגדרות משיחה ממספר חסוי');
   while (true) {
     const as = users.getSettings(call.phone).alwaysSearch !== false;
-    const c = await ask(call, `לבחירת קול, הקישו 1. לאורך התשובות, 2. למהירות הדיבור, 3. ${as ? 'כדי שהעוזר לא יחפש ברשת בכל שאלה' : 'כדי שהעוזר יחפש ברשת בכל שאלה'}, 4. לחזרה, 0`, [0, 1, 2, 3, 4], { sec_wait: 7, allow_empty: true, empty_val: '0' });
+    const c = await ask(call, `לבחירת קול, הקישו 1. לאורך התשובות, 2. למהירות הדיבור, 3. ${as ? 'כדי שהעוזר לא יחפש ברשת בכל שאלה' : 'כדי שהעוזר יחפש ברשת בכל שאלה'}, 4. לשינוי התשובות המוכנות למייל ולצ׳אט, 5. לחזרה, 0`, [0, 1, 2, 3, 4, 5], { sec_wait: 7, allow_empty: true, empty_val: '0' });
     if (c === '0') return;
+    if (c === '5') {
+      const rp = repliesOf(call);
+      const n = await ask(call, `${rp.map((x, i) => `לשינוי ${x}, ${i + 1}`).join('. ')}. לחזרה, 0`, [0, 1, 2, 3, 4], { sec_wait: 9, allow_empty: true, empty_val: '0' });
+      if (!rp[Number(n) - 1]) continue;
+      const t = await listen(call, 'אמרו את התשובה המוכנה החדשה', 15, null);
+      if (!t) {
+        await speak(call, 'לא שמעתי');
+        continue;
+      }
+      rp[Number(n) - 1] = t;
+      users.setSetting(call.phone, 'replies', rp);
+      await speak(call, `נשמר: ${t}`);
+      continue;
+    }
     if (c === '1') {
       if (!googleVoiceOn()) {
         await speak(call, 'בחירת קולות עדיין לא הופעלה בקו. המנהל צריך להגדיר מפתח של גוגל קלאוד');
@@ -1978,9 +2198,8 @@ async function handlerInner(call) {
   let silent = 0;
   while (true) {
     const nm = users.nameOf(call.phone);
-    const hello = first ? `שלום${nm ? ` ${nm}` : ''}${isDonor(call.phone) ? ', ותודה שאתה מתומכי הקו' : ''}, הגעתם לעוזר החכם. השיחות נרשמות. ` : '';
-    const role = roleOf(call.phone);
-    const d = await ask(call, `${hello}לשיחה עם העוזר, הקישו 1. לחיפוש ואתרים, 2. למייל, 3. לאיזור האישי, 4.${role ? ' לניהול, 9.' : ''} ליציאה, 0`, role ? [0, 1, 2, 3, 4, 9] : [0, 1, 2, 3, 4], { sec_wait: 6, allow_empty: true, empty_val: 'E' });
+    const hello = first ? `שלום${nm ? ` ${nm}` : ''}${isDonor(call.phone) ? ', ותודה שאתה מתומכי הקו' : ''}, הגעתם לקו המייל והצ׳אט. ` : '';
+    const d = await ask(call, `${hello}למייל, הקישו 1. לצ׳אט, 2. לשיחה עם AI, 3. לעוזר AI שמבצע פעולות במייל ובצ׳אט, 4. לחיפוש ואתרים, 5. לאיזור האישי והגדרות קול, 6. ליציאה, 0`, [0, 1, 2, 3, 4, 5, 6], { sec_wait: 6, allow_empty: true, empty_val: 'E' });
     first = false;
     if (d === 'E') {
       if (++silent >= 3) return call.id_list_message([T('להתראות'), { type: 'go_to_folder', data: 'hangup' }]);
@@ -1990,7 +2209,7 @@ async function handlerInner(call) {
     if (d === '0') {
       return call.id_list_message([T('להתראות'), { type: 'go_to_folder', data: 'hangup' }]);
     }
-    const fn = { 1: chatMode, 2: webMode, 3: mailMode, 4: personalMode, 9: role ? manageMode : null }[d];
+    const fn = { 1: mailMode, 2: chatGoogleMode, 3: (c) => chatMode(c, { plain: true }), 4: chatMode, 5: webMode, 6: personalMode }[d];
     if (!fn) continue;
     try {
       await fn(call);
@@ -2075,6 +2294,7 @@ function addSetupRoutes(app) {
 
 function addWebRoutes(app) {
   addSetupRoutes(app);
+  addKeyRoutes(app);
   addHomeRoutes(app);
   // הסקריפט בחשבון הגוגל של המשתמש נרשם כאן לבד, כשהמשתמש פותח את הקישור שלו
   app.post('/gs-register', express.json({ limit: '10kb' }), async (req, res) => {

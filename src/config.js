@@ -1,4 +1,5 @@
 // כל ההגדרות נקראות ממשתני סביבה (קובץ .env בשרת)
+import { keysOf, pick } from './keys.js';
 const list = (s) => (s || '').split(',').map((x) => x.trim()).filter(Boolean);
 
 export const cfg = {
@@ -6,16 +7,16 @@ export const cfg = {
   // מפתח סודי שנכנס לכתובת השלוחה בימות המשיח (api_link=.../ivr?key=...)
   key: process.env.IVR_KEY || '',
   aiProvider: process.env.AI_PROVIDER || 'chain',
-  groqKey: (process.env.GROQ_API_KEY || '').split(/[,\s]+/)[0],
-  // אפשר כמה מפתחות מופרדים בפסיק; מתחלפים ביניהם אוטומטית
-  groqKeys: (process.env.GROQ_API_KEY || '').split(/[,\s]+/).filter(Boolean),
+  // אפשר כמה מפתחות מכל סוג (בקובץ, מופרדים בפסיק, או בדף המפתחות); מתחלפים ביניהם אוטומטית
+  get groqKey() { return keysOf('groq')[0] || ''; },
+  get groqKeys() { return keysOf('groq'); },
   groqModel: process.env.GROQ_MODEL || 'openai/gpt-oss-120b',
   groqSttModel: process.env.GROQ_STT_MODEL || 'whisper-large-v3',
-  googleCloudKey: process.env.GOOGLE_CLOUD_KEY || '',
+  get googleCloudKey() { return pick('gcloud'); },
   gsWebApp: (process.env.GS_WEBAPP || '').match(/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/)?.[0] || '',
   searxUrl: (process.env.SEARX_URL || '').replace(/\/$/, ''),
   gsTemplate: (process.env.GS_TEMPLATE || '').match(/[\w-]{25,}/)?.[0] || '',
-  cerebrasKey: process.env.CEREBRAS_API_KEY || '',
+  get cerebrasKey() { return pick('cerebras'); },
   cerebrasModel: process.env.CEREBRAS_MODEL || 'gpt-oss-120b',
   cfAccountId: process.env.CLOUDFLARE_ACCOUNT_ID || '',
   cfToken: process.env.CLOUDFLARE_API_TOKEN || '',
@@ -33,7 +34,7 @@ export const cfg = {
   localOn: process.env.LOCAL_LLM === '1',
   localTimeoutMs: Number(process.env.LOCAL_TIMEOUT_MS || 8000),
   sttUrl: process.env.STT_URL || 'http://127.0.0.1:8123',
-  geminiKey: process.env.GEMINI_API_KEY || '',
+  get geminiKey() { return pick('gemini'); },
   geminiModel: process.env.GEMINI_MODEL || 'gemini-flash-latest',
   // טוקן ימות המשיח: מספר מערכת:סיסמה
   yemotToken: process.env.YEMOT_TOKEN || '',

@@ -33,6 +33,11 @@ function out(o) {
   return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
 }
 
+// הקלטה מהטלפון כקובץ מצורף למייל
+function audioOf(a) {
+  return a.b64 ? [Utilities.newBlob(Utilities.base64Decode(a.b64), 'audio/wav', a.name || 'הודעה קולית.wav')] : [];
+}
+
 function run(action, a) {
   if (action === 'ping') return Session.getActiveUser().getEmail() || 'ok';
   if (action === 'unread') {
@@ -44,6 +49,8 @@ function run(action, a) {
   if (action === 'markRead') { GmailApp.getMessageById(a.id).markRead(); return true; }
   if (action === 'reply') { GmailApp.getMessageById(a.id).reply(a.body); return true; }
   if (action === 'send') { GmailApp.sendEmail(a.to, a.subject || '', a.body || ''); return true; }
+  if (action === 'replyAudio') { GmailApp.getMessageById(a.id).reply(a.body || '', { attachments: audioOf(a) }); return true; }
+  if (action === 'sendAudio') { GmailApp.sendEmail(a.to, a.subject || '', a.body || '', { attachments: audioOf(a) }); return true; }
   if (action === 'events') {
     const d = a.date ? new Date(a.date) : new Date();
     return CalendarApp.getDefaultCalendar().getEventsForDay(d).map(function (ev) {
@@ -195,12 +202,19 @@ function sync() {
   } finally { lock.releaseLock(); }
 }
 
+// הקלטה מהטלפון כקובץ מצורף למייל
+function audioOf(a) {
+  return a.b64 ? [Utilities.newBlob(Utilities.base64Decode(a.b64), 'audio/wav', a.name || 'הודעה קולית.wav')] : [];
+}
+
 function run(action, a) {
   if (action === 'ping') return Session.getActiveUser().getEmail() || 'ok';
   if (action === 'unread') return snapshot().unread.slice(0, a.n || 5);
   if (action === 'markRead') { GmailApp.getMessageById(a.id).markRead(); return true; }
   if (action === 'reply') { GmailApp.getMessageById(a.id).reply(a.body); return true; }
   if (action === 'send') { GmailApp.sendEmail(a.to, a.subject || '', a.body || ''); return true; }
+  if (action === 'replyAudio') { GmailApp.getMessageById(a.id).reply(a.body || '', { attachments: audioOf(a) }); return true; }
+  if (action === 'sendAudio') { GmailApp.sendEmail(a.to, a.subject || '', a.body || '', { attachments: audioOf(a) }); return true; }
   if (action === 'events') {
     const d = a.date ? new Date(a.date) : new Date();
     return CalendarApp.getDefaultCalendar().getEventsForDay(d).map(function (ev) {
@@ -244,7 +258,7 @@ const P = (k) => {
   if (!pulls.has(k)) pulls.set(k, { snap: null, seen: 0, jobs: [], waiting: new Map(), wake: null, active: 0, read: new Set() });
   return pulls.get(k);
 };
-const WRITES = new Set(['markRead', 'reply', 'send', 'addEvent']);
+const WRITES = new Set(['markRead', 'reply', 'send', 'addEvent', 'replyAudio', 'sendAudio']);
 let jobSeq = 0;
 
 // המתקשר בשיחה עכשיו: הסקריפט יישאר מחובר כדי לענות מהר

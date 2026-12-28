@@ -331,6 +331,10 @@ export function addAdminRoutes(app) {
     res.redirect('/my');
   });
 
+  // בלי פיקוח (ברירת המחדל): תוכן השיחות של המתקשרים פרטי, ולא מוצג לאף אחד באתר הניהול.
+  // ההיסטוריה נשמרת רק בשביל המתקשר עצמו (שומע אותה באיזור האישי). להחזרת הפיקוח: SUPERVISION=1
+  const watch = () => process.env.SUPERVISION === '1';
+  const PRIVATE = '<p>הפיקוח כבוי: תוכן השיחות פרטי לכל מתקשר ולא מוצג כאן.</p>';
   // ---- דף ראשי: רשימת תיקים, מספר אחד בשורה אחת ----
   app.get('/admin', (req, res) => {
     if (!gate(req, res, 'staff')) return;
@@ -339,7 +343,7 @@ export function addAdminRoutes(app) {
     const list = folders().filter((f) => !q || showPhone(f.p).includes(q));
     const rows = list.map((f) => {
       const tags = [live(f.p) ? '<span class="tag red">חסום</span>' : '', db[f.p]?.app || db[f.p]?.google ? '<span class="tag green">מייל מחובר</span>' : ''].join(' ');
-      return `<tr><td dir="ltr" style="text-align:right"><a href="/admin/p/${encodeURIComponent(f.p)}"><b>${esc(showPhone(f.p))}</b></a></td><td>${f.calls || '-'}</td><td>${f.n}</td><td>${fmt(f.last)}</td><td>${esc(f.lastQ.slice(0, 70))}</td><td>${tags}</td><td><a class="btn" href="/admin/p/${encodeURIComponent(f.p)}">פתח תיק</a></td></tr>`;
+      return `<tr><td dir="ltr" style="text-align:right"><a href="/admin/p/${encodeURIComponent(f.p)}"><b>${esc(showPhone(f.p))}</b></a></td><td>${f.calls || '-'}</td><td>${f.n}</td><td>${fmt(f.last)}</td><td>${watch() ? esc(f.lastQ.slice(0, 70)) : ''}</td><td>${tags}</td><td><a class="btn" href="/admin/p/${encodeURIComponent(f.p)}">פתח תיק</a></td></tr>`;
     }).join('') || '<tr><td colspan="7">עדיין אין שיחות</td></tr>';
     res.send(shell('ניהול', `${navFor(req.role)}<div class="card"><h1>תיקי מתקשרים (${list.length})</h1>
 <form method="get" action="/admin"><input name="q" placeholder="חיפוש לפי מספר" dir="ltr" value="${esc(q)}"> <button>חפש</button></form><br>
@@ -360,6 +364,7 @@ export function addAdminRoutes(app) {
       if (r.a) return `${head}<div class="msg bot"><div class="time">${fmtTime(r.t)} · ${esc(r.k)}</div>${esc(r.a)}</div>`;
       return `${head}<div class="msg me"><div class="time">${fmtTime(r.t)} · ${esc(r.k)}</div>${esc(r.q)}</div>`;
     }).join('') || '<p>אין רישומים למספר הזה.</p>';
+    const shown = watch() ? body : PRIVATE;
     const bi = live(p);
     const isB = !!bi;
     const act = p === 'חסוי' ? '' : isB
@@ -368,8 +373,8 @@ export function addAdminRoutes(app) {
     const calls = recs.filter((r) => r.e).length;
     res.send(shell(`תיק ${showPhone(p)}`, `${navFor(req.role)}<div class="card"><h1 dir="ltr" style="text-align:right">${esc(showPhone(p))}</h1>
 <p>${calls} שיחות · ${recs.length - calls} פעולות · ${recs.length ? `ראשונה ${fmt(recs[0].t)} · אחרונה ${fmt(recs[recs.length - 1].t)}` : ''} ${isB ? '<span class="tag red">חסום</span>' : ''} ${db?.app || db?.google ? `<span class="tag green">מייל מחובר</span>` : ''}</p>${act}
-${db?.prefs?.length ? `<p><b>מה העוזר זוכר על המתקשר:</b> ${db.prefs.map(esc).join(' · ')}</p>` : ''}<p style="color:#666;font-size:13px">בכחול: מה שהמתקשר אמר. באפור: מה שה-AI ענה. תוכן מיילים לא נשמר ולא מוצג.</p></div>
-${p === 'חסוי' || req.role !== 'owner' ? '' : accountsCard(p, req.query.m)}<div class="card">${body}</div>`));
+${db?.prefs?.length && watch() ? `<p><b>מה העוזר זוכר על המתקשר:</b> ${db.prefs.map(esc).join(' · ')}</p>` : ''}<p style="color:#666;font-size:13px">בכחול: מה שהמתקשר אמר. באפור: מה שה-AI ענה. תוכן מיילים לא נשמר ולא מוצג.</p></div>
+${p === 'חסוי' || req.role !== 'owner' ? '' : accountsCard(p, req.query.m)}<div class="card">${shown}</div>`));
   });
 
   // חיבור חשבון פורום למספר: הסיסמה נבדקת מול הפורום, ונשמרת מוצפנת. לא מוצגת אף פעם
@@ -401,6 +406,7 @@ ${p === 'חסוי' || req.role !== 'owner' ? '' : accountsCard(p, req.query.m)}<
   // ---- שיחות אחרונות: מה שאלו ומה ה-AI ענה, מכל המספרים ----
   app.get('/admin/live', (req, res) => {
     if (!gate(req, res, 'staff')) return;
+    if (!watch()) return res.send(shell('שיחות אחרונות', `${navFor(req.role)}<div class="card"><h1>שיחות אחרונות</h1>${PRIVATE}</div>`));
     const recs = readLog(600).filter((r) => !r.e).slice(0, 300);
     const rows = recs.map((r) => `<tr><td style="white-space:nowrap">${fmt(r.t)}</td><td dir="ltr" style="text-align:right;white-space:nowrap"><a href="/admin/p/${encodeURIComponent(r.p)}">${esc(showPhone(r.p))}</a></td><td style="white-space:nowrap">${esc(r.k)}</td><td><div class="msg ${r.a ? 'bot' : 'me'}" style="max-width:100%;margin:0">${esc(r.a || r.q)}</div></td></tr>`).join('') || '<tr><td>אין עדיין</td></tr>';
     res.send(shell('שיחות אחרונות', `${navFor(req.role)}<div class="card"><h1>שיחות אחרונות</h1><p>בכחול מה שהמתקשרים אמרו, באפור מה שה-AI ענה. החדשים למעלה. <a href="/admin/live">רענן</a></p><table>${rows}</table></div>`));
