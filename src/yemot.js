@@ -10,9 +10,33 @@ function normalize(path) {
   return p;
 }
 
+// כמה מערכות ימות על אותו שרת: YEMOT_TOKEN יכול להכיל כמה טוקנים מופרדים בפסיק.
+// לכל שיחה בוחרים את הטוקן של המערכת שאליה חייגו (ApiDID), ואם אין התאמה את הראשון
+const digits = (x) => String(x || '').replace(/\D/g, '').replace(/^972/, '0');
+export const tokens = () => String(cfg.yemotToken || '').split(/[,\s]+/).filter((t) => /^\d{8,11}:/.test(t));
 export function tokenFor(call) {
-  return cfg.yemotToken || call.values?.token || call.values?.ApiYemotToken || '';
+  const did = digits(call?.values?.ApiDID || call?.did || '');
+  const list = tokens();
+  const hit = did && list.find((t) => digits(t.split(':')[0]).slice(-9) === did.slice(-9));
+  return hit || list[0] || call?.values?.token || call?.values?.ApiYemotToken || '';
 }
+export const systemOf = (token) => String(token || '').split(':')[0];
+
+async function api(method, params, post = false) {
+  if (cfg.mock) return (globalThis.__yemotApi ||= []).push({ method, ...params }) && { responseStatus: 'OK' };
+  const body = new URLSearchParams(params);
+  const r = await fetch(`${API}${method}${post ? '' : `?${body}`}`, { method: post ? 'POST' : 'GET', ...(post ? { body } : {}), signal: AbortSignal.timeout(20000) });
+  const t = await r.text();
+  try {
+    return JSON.parse(t);
+  } catch {
+    return { responseStatus: 'ERR', message: t.slice(0, 150) };
+  }
+}
+export const uploadText = (token, what, contents) => api('UploadTextFile', { token, what, contents }, true);
+export const getText = (token, what) => api('GetTextFile', { token, what });
+// צינתוק חינמי לרשימה (המתקשר נרשם אליה פעם אחת בעצמו, בשלוחת צינתוקים)
+export const runTzintuk = (token, list) => api('RunTzintuk', { token, phones: `tzl:${list}`, TzintukTimeOut: '6' });
 
 export async function downloadRecording(path, token) {
   if (cfg.mock) return Buffer.from('RIFF-mock');

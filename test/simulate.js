@@ -315,6 +315,26 @@ check('התאמה אישית: נשמר מהאיזור האישי ומ"תזכור
   // שיחה פשוטה עם AI: בלי פעולות
   const PL = await drive('callPl', ['3', 'מה יש לי בצאט', 'די', '0']);
   check('AI פשוט: לא מבצע פעולות בחשבון', !said(PL.transcript, 'שמעון לוי') && PL.used === PL.total && ended(PL.transcript));
+  // סיכום AI של מייל, ופקודה קולית בתפריט המייל
+  const SU = await drive('callSu', ['1', '4', '3', '3', '0']);
+  check('מייל: סיכום קצר', said(SU.transcript, 'בקצרה') && SU.used === SU.total);
+  const VC = await drive('callVc', ['1', '9', 'תענה לו', '1', '2', '3', '3', '0']);
+  check('מייל: פקודה קולית "תענה" ותשובה מוכנה', said(VC.transcript, 'התשובה נשלחה') && VC.used === VC.total && ended(VC.transcript));
+  // פקודה קולית מהתפריט הראשי עוברת לעוזר שמבצע פעולות
+  const MV = await drive('callMv', ['9', 'תקריא לי את המיילים החדשים', 'די', '0']);
+  check('תפריט ראשי: פקודה קולית מקריאה את המיילים', said(MV.transcript, 'פגישה מחר') && MV.used === MV.total && ended(MV.transcript));
+  // צינתוקים: הפעלה, הרשמה חד פעמית, וצינתוק כשמגיע מייל חדש
+  const { cfg: c3 } = await import('../src/config.js');
+  c3.yemotToken = '0773202844:1234';
+  const TZ = await drive('callTz', ['6', '8', '6', '1']);
+  const ya = globalThis.__yemotApi || [];
+  const k = us.normPhone('0501234567');
+  check('צינתוק: נוצרת שלוחת הרשמה אישית והמתקשר מועבר אליה', ya.some((x) => x.method === 'UploadTextFile' && x.what === `ivr2:tzreg/${k}/ext.ini` && x.contents.includes(`list_tzintuk=ym${k}`)) && TZ.transcript.some((l) => l.includes(`/tzreg/${k}`) && !l.includes('read=')));
+  const alerts = await import('../src/alerts.js');
+  alerts.onSnapshot(k, [{ id: 'x1' }]);
+  alerts.onSnapshot(k, [{ id: 'x1' }, { id: 'x2' }]);
+  await new Promise((r) => setTimeout(r, 50));
+  check('צינתוק: מייל חדש מצלצל לרשימה האישית', ya.some((x) => x.method === 'RunTzintuk' && x.phones === `tzl:ym${k}` && x.token === '0773202844:1234'));
   check('גוגל בקול: משימות, מצגות, אנשי קשר ויוטיוב', said(GV.transcript, 'לקנות חלב') && said(GV.transcript, 'הוספתי את המשימה') && said(GV.transcript, 'מצגת חגים') && said(GV.transcript, 'דוד כהן') && said(GV.transcript, 'שיעורים'));
   us.removeGScript('0501234567');
   check('סקריפט גוגל: ניתוק', !us.getGScript('0501234567'));
@@ -323,6 +343,30 @@ check('התאמה אישית: נשמר מהאיזור האישי ומ"תזכור
   const good = await fetch(`${root}/gs-register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ secret: s2, url: 'https://script.google.com/macros/s/abc_1/exec', email: 'me@gmail.com' }) });
   check('סקריפט גוגל: נרשם לבד כשפותחים את הקישור, ומפתח שגוי נדחה', bad.status === 403 && good.status === 200 && us.getGScript('0501234567')?.url.endsWith('abc_1/exec'));
   us.removeGScript('0501234567');
+}
+
+// ---- חיבור מספר ימות לקו מהדף ----
+{
+  const r = await fetch(`${root}/line?key=secret`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ sys: '0773202844', pw: '5678', ok: '1' }) });
+  const h = await r.text();
+  const up = (globalThis.__yemotApi || []).filter((x) => x.method === 'UploadTextFile' && x.what === 'ivr2:ext.ini').pop();
+  const env = fs.readFileSync(process.env.ENV_FILE, 'utf8');
+  check('חיבור מספר: השלוחה הראשית מוגדרת לקו והטוקן נשמר', h.includes('הקו מחובר') && up?.token === '0773202844:5678' && up.contents.includes('/ivr?key=secret') && up.contents.includes('type=api') && env.includes('YEMOT_TOKEN=0773202844:5678'));
+  const no = await fetch(`${root}/line`);
+  check('חיבור מספר: הדף סגור בלי המילה הסודית', no.status === 403);
+}
+
+// ---- חיבור מספר ימות מהטלפון: רק לבעל הקו ----
+{
+  const rules = await import('../src/rules.js');
+  rules.setSetting('owner', '0501234567');
+  const before = (globalThis.__yemotApi || []).length;
+  const LN = await drive('callLn', ['6', '8', '7', '0779998877', '4321', '1', '0', '0', '0']);
+  const up = (globalThis.__yemotApi || []).slice(before).find((x) => x.method === 'UploadTextFile' && x.what === 'ivr2:ext.ini');
+  check('חיבור מספר מהטלפון: בעל הקו מחבר מערכת חדשה', up?.token === '0779998877:4321' && said(LN.transcript, 'הקו מחובר למספר החדש') && LN.used === LN.total);
+  rules.setSetting('owner', '');
+  const NO = await drive('callNo', ['6', '8', '0', '0', '0']);
+  check('חיבור מספר מהטלפון: מוסתר ממי שאינו בעל הקו', !said(NO.transcript, 'לחיבור מספר ימות נוסף'));
 }
 
 // ---- דף המפתחות: הרבה מפתחות בבת אחת ----

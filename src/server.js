@@ -19,6 +19,8 @@ import { addPoolRoutes, allKeys, isDonor } from './pool.js';
 import { withCaller } from './ctx.js';
 import * as gscript from './gscript.js';
 import * as gchat from './gchat.js';
+import * as alerts from './alerts.js';
+import { tokens as yemotTokens, uploadText, getText } from './yemot.js';
 import { addKeyRoutes } from './keyspage.js';
 import { voiceFile, googleVoiceOn, DEFAULT_VOICE, RATES, VOICES, VOICE_CATS, voicesIn, catOf } from './voice.js';
 import { getSetting, setSetting as setLineSetting, addRule, listRules, removeRule } from './rules.js';
@@ -57,6 +59,17 @@ async function ask(call, text, allowed, opts = {}) {
     digits_allowed: allowed,
     ...opts,
   });
+}
+
+// פקודה קולית במקום הקשה: מקשיבים, ומתאימים את מה שנאמר לאחת האפשרויות. מחזיר את המקש, או null
+async function voicePick(call, options) {
+  const t = await listen(call, 'אמרו מה לעשות', 8, null);
+  const hit = t && options.find(([re]) => re.test(t));
+  if (!hit) {
+    await speak(call, t ? `לא הבנתי: ${t}` : 'לא שמעתי');
+    return null;
+  }
+  return hit[1];
 }
 
 // ממתין לפעולה ארוכה (ג'מיני, אתר) ומשמיע מוזיקה. ימות לא מחכה יותר מכמה שניות לתשובה,
@@ -281,8 +294,10 @@ async function chatMode(call, opts = {}) {
     } else if (!call.noLog && text) logAnswer(call.phone, 'הקו אמר', String(text).slice(0, 2000));
     prompt = tail || 'כן?';
   };
+  let firstQ = opts.first || '';
   while (true) {
-    const q = await listen(call, prompt, 30, 'שיחה עם AI');
+    const q = firstQ || (await listen(call, prompt, 30, 'שיחה עם AI'));
+    firstQ = '';
     prompt = 'כן?';
     if (!q) {
       if (++silent >= 2) return;
@@ -1688,9 +1703,14 @@ async function mailModeInner(call) {
     const m = msgs[i];
     let stay = true;
     while (stay) {
-      const c = await ask(call, `הודעה ${i + 1} מאת ${m.from}, בנושא ${m.subject}. לשמיעה הקישו 1, למענה 2, להודעה הבאה 3, למייל חדש 7, לתפריט הראשי 0`, [0, 1, 2, 3, 7], { sec_wait: 8, allow_empty: true, empty_val: '3' });
+      const long = String(m.text || '').length > 900;
+      let c = await ask(call, `הודעה ${i + 1} מאת ${m.from}, בנושא ${m.subject}. ${long ? 'המייל ארוך. ' : ''}לשמיעה הקישו 1, למענה 2, להודעה הבאה 3, לסיכום קצר 4, למייל חדש 7, לפקודה קולית 9, לתפריט הראשי 0`, [0, 1, 2, 3, 4, 7, 9], { sec_wait: 8, allow_empty: true, empty_val: '3' });
+      if (c === '9') c = (await voicePick(call, [[/סכם|סיכום|בקצרה/, '4'], [/תקריא|תשמיע|שמיעה|מה כתוב/, '1'], [/תענה|תשובה|להשיב|מענה/, '2'], [/הבא|הבאה|דלג|תמשיך/, '3'], [/חדש|תשלח|לכתוב/, '7'], [/תפריט|יציאה|די|חזרה/, '0']])) || '';
       if (c === '0') return;
-      if (c === '1') {
+      if (c === '4') {
+        const sum = await waitFor(call, ai.chat([], `סכם בעברית, בשניים או שלושה משפטים קצרים, את המייל הבא. כתוב רק את הסיכום.\nמאת: ${m.from}\nנושא: ${m.subject}\n${String(m.text || '').slice(0, 6000)}`, '', false));
+        await speak(call, `בקצרה: ${sum}`);
+      } else if (c === '1') {
         await speak(call, m.text || 'ההודעה ריקה');
         prov.markRead(m.uid).catch(() => {});
       } else if (c === '2') {
@@ -1795,6 +1815,41 @@ async function composeFlow(call) {
   await speak(call, 'המייל נשלח');
 }
 
+// ---------- צינתוקים ----------
+async function tzintukSettings(call) {
+  const k = users.normPhone(call.phone);
+  while (true) {
+    const st = users.getSettings(call.phone);
+    const c = await ask(call, `צינתוק על מייל חדש ${st.tzMail ? 'פעיל' : 'כבוי'}, ולשינוי הקישו 1. צינתוק על הודעה חדשה בצ׳אט ${st.tzChat ? 'פעיל' : 'כבוי'}, ולשינוי 2. לצינתוק בדיקה 3. לחזרה 0`, [0, 1, 2, 3], { sec_wait: 8, allow_empty: true, empty_val: '0' });
+    if (c === '0') return;
+    if (c === '3') {
+      await alerts.test(k);
+      await speak(call, 'שלחתי צינתוק בדיקה. אם הטלפון לא צלצל, צריך להירשם לצינתוקים: מפעילים אחד מהם, והקו מעביר אתכם להרשמה');
+      continue;
+    }
+    const key = c === '1' ? 'tzMail' : 'tzChat';
+    const on = !st[key];
+    users.setSetting(call.phone, key, on);
+    if (!on) {
+      await speak(call, 'כובה');
+      continue;
+    }
+    if (!users.getGScript(call.phone)) await speak(call, 'שימו לב: הצינתוקים עובדים אחרי חיבור חשבון הגוגל');
+    if (st.tzReg) {
+      await speak(call, 'הופעל');
+      continue;
+    }
+    // הרשמה חד פעמית לרשימת הצינתוקים האישית: ימות מחייבת שהמתקשר יירשם בעצמו
+    const folder = await waitFor(call, alerts.prepareRegistration(k, tokenFor(call)));
+    if (!folder) {
+      await speak(call, 'הופעל, אבל ההרשמה לצינתוקים לא הצליחה כרגע. נסו שוב מאוחר יותר');
+      continue;
+    }
+    users.setSetting(call.phone, 'tzReg', true);
+    return call.id_list_message([await say(call, 'הופעל. עכשיו עוברים להרשמה חד פעמית לצינתוקים. אחרי ההרשמה אפשר לנתק ולהתקשר שוב'), { type: 'go_to_folder', data: folder }]);
+  }
+}
+
 // ---------- גוגל צ'אט ----------
 const chatErr = (e) => (e.code === 'scope' ? 'הצ׳אט עוד לא מאושר בחשבון שלך. צריך לפתוח שוב את קישור החיבור ולאשר את ההרשאות החדשות. אפשר לקבל קישור חדש מהתפריט הראשי: איזור אישי בהקשה 6, ואז 2 ו-1' : `לא הצלחתי לגשת לצ׳אט: ${String(e.message).slice(0, 80)}`);
 
@@ -1814,6 +1869,7 @@ async function chatGoogleMode(call) {
         if (isControl(e)) throw e;
         return speak(call, chatErr(e));
       }
+      alerts.chatSeen(users.normPhone(call.phone));
       if (!list.length) return speak(call, 'אין עדיין שיחות בצ׳אט');
       const nu = list.filter((x) => x.unread).length;
       const c = await call.read([await say(call, `${nu ? `יש ${nu} שיחות עם הודעות חדשות. ` : ''}${list.map((x, i) => `ל${x.name}${x.unread ? ', חדש' : ''}, ${i + 1}`).join('. ')}. לחזרה, 0`)], 'tap', { max_digits: 1, min_digits: 1, sec_wait: 9, digits_allowed: [0, ...list.map((_, i) => i + 1)], allow_empty: true, empty_val: '0' });
@@ -1838,7 +1894,8 @@ async function chatSpace(call, g, sp) {
     }
     gchat.markRead(g, sp.id);
     await speak(call, ms.length ? `השיחה עם ${sp.name}. ${ms.map((m) => `${m.self ? 'אתה כתבת' : `${m.who} כתב`}: ${m.text || 'הודעה בלי טקסט'}`).join('. ')}` : `אין הודעות בשיחה עם ${sp.name}`);
-    const c = await ask(call, 'לתשובה הקישו 1, לשמיעה שוב 2, להודעות קודמות 3, לרשימת השיחות 0', [0, 1, 2, 3], { sec_wait: 8, allow_empty: true, empty_val: '0' });
+    let c = await ask(call, 'לתשובה הקישו 1, לשמיעה שוב 2, להודעות קודמות 3, לפקודה קולית 9, לרשימת השיחות 0', [0, 1, 2, 3, 9], { sec_wait: 8, allow_empty: true, empty_val: '0' });
+    if (c === '9') c = (await voicePick(call, [[/תענה|תשובה|להשיב|תכתוב|תשלח/, '1'], [/שוב|עוד פעם|תחזור/, '2'], [/קודמות|ישנות|לפני/, '3'], [/רשימה|שיחות|חזרה|די|יציאה/, '0']])) || '2';
     if (c === '0') return;
     if (c === '3') n = Math.min(n + 5, 25);
     if (c === '1') {
@@ -1946,8 +2003,16 @@ async function settingsMode(call) {
   if (!call.phone) return speak(call, 'אי אפשר לשמור הגדרות משיחה ממספר חסוי');
   while (true) {
     const as = users.getSettings(call.phone).alwaysSearch !== false;
-    const c = await ask(call, `לבחירת קול, הקישו 1. לאורך התשובות, 2. למהירות הדיבור, 3. ${as ? 'כדי שהעוזר לא יחפש ברשת בכל שאלה' : 'כדי שהעוזר יחפש ברשת בכל שאלה'}, 4. לשינוי התשובות המוכנות למייל ולצ׳אט, 5. לחזרה, 0`, [0, 1, 2, 3, 4, 5], { sec_wait: 7, allow_empty: true, empty_val: '0' });
+    const c = await ask(call, `לבחירת קול, הקישו 1. לאורך התשובות, 2. למהירות הדיבור, 3. ${as ? 'כדי שהעוזר לא יחפש ברשת בכל שאלה' : 'כדי שהעוזר יחפש ברשת בכל שאלה'}, 4. לשינוי התשובות המוכנות למייל ולצ׳אט, 5. לצינתוקים על מייל וצ׳אט חדש, 6.${roleOf(call.phone) === 'owner' ? ' לחיבור מספר ימות נוסף לקו, 7.' : ''} לחזרה, 0`, roleOf(call.phone) === 'owner' ? [0, 1, 2, 3, 4, 5, 6, 7] : [0, 1, 2, 3, 4, 5, 6], { sec_wait: 7, allow_empty: true, empty_val: '0' });
     if (c === '0') return;
+    if (c === '7' && roleOf(call.phone) === 'owner') {
+      await connectLineFlow(call);
+      continue;
+    }
+    if (c === '6') {
+      await tzintukSettings(call);
+      continue;
+    }
     if (c === '5') {
       const rp = repliesOf(call);
       const n = await ask(call, `${rp.map((x, i) => `לשינוי ${x}, ${i + 1}`).join('. ')}. לחזרה, 0`, [0, 1, 2, 3, 4], { sec_wait: 9, allow_empty: true, empty_val: '0' });
@@ -2164,6 +2229,16 @@ async function webMode(call) {
   }
 }
 
+// מה חדש אצל המתקשר, לברכה: מיילים שלא נקראו (מהסנכרון) והודעות חדשות בצ'אט
+function newsLine(call) {
+  if (!users.getGScript(call.phone)) return users.getUser(call.phone) ? '' : 'לחיבור המייל והצ׳אט, הקישו 6 ואז 2. ';
+  const k = users.normPhone(call.phone);
+  const mails = (gscript.snapshotOf(k)?.unread || []).length;
+  const chats = alerts.chatNewCount(k);
+  const parts = [mails ? (mails === 1 ? 'מייל חדש אחד' : `${mails} מיילים חדשים`) : '', chats ? (chats === 1 ? 'שיחה אחת עם הודעות חדשות בצ׳אט' : `${chats} שיחות עם הודעות חדשות בצ׳אט`) : ''].filter(Boolean);
+  return parts.length ? `יש לך ${parts.join(' ו')}. ` : 'אין מיילים חדשים. ';
+}
+
 // ---------- התפריט הראשי ----------
 function authorized(call) {
   if (cfg.key && call.req.query.key !== cfg.key) return false;
@@ -2199,7 +2274,24 @@ async function handlerInner(call) {
   while (true) {
     const nm = users.nameOf(call.phone);
     const hello = first ? `שלום${nm ? ` ${nm}` : ''}${isDonor(call.phone) ? ', ותודה שאתה מתומכי הקו' : ''}, הגעתם לקו המייל והצ׳אט. ` : '';
-    const d = await ask(call, `${hello}למייל, הקישו 1. לצ׳אט, 2. לשיחה עם AI, 3. לעוזר AI שמבצע פעולות במייל ובצ׳אט, 4. לחיפוש ואתרים, 5. לאיזור האישי והגדרות קול, 6. ליציאה, 0`, [0, 1, 2, 3, 4, 5, 6], { sec_wait: 6, allow_empty: true, empty_val: 'E' });
+    const news = first ? newsLine(call) : '';
+    let d = await ask(call, `${hello}${news}למייל, הקישו 1. לצ׳אט, 2. לשיחה עם AI, 3. לעוזר AI שמבצע פעולות במייל ובצ׳אט, 4. לחיפוש ואתרים, 5. לאיזור האישי והגדרות קול, 6. לפקודה קולית, 9. ליציאה, 0`, [0, 1, 2, 3, 4, 5, 6, 9], { sec_wait: 6, allow_empty: true, empty_val: 'E' });
+    if (d === '9') {
+      // פקודה קולית מהתפריט הראשי: מייל וצ'אט ישר, וכל דבר אחר עובר לעוזר שמבצע פעולות
+      const t = await listen(call, 'אמרו מה לעשות. למשל: תקריא לי את המיילים, או תכתוב לדוד בצ׳אט שאני מאחר', 15, null);
+      if (!t) continue;
+      if (/^(מייל|מיילים|תיבת הדואר)[.!? ]*$/.test(t)) d = '1';
+      else if (/^(צ׳?'?אט|צאט|צ'אטים|צאטים)[.!? ]*$/.test(t)) d = '2';
+      else {
+        try {
+          await chatMode(call, { first: t });
+        } catch (e) {
+          if (isControl(e)) throw e;
+          await speak(call, 'אירעה תקלה, חוזרים לתפריט הראשי');
+        }
+        continue;
+      }
+    }
     first = false;
     if (d === 'E') {
       if (++silent >= 3) return call.id_list_message([T('להתראות'), { type: 'go_to_folder', data: 'hangup' }]);
@@ -2262,6 +2354,39 @@ function saveEnv(values) {
   fs.writeFileSync(envFile(), lines.filter((l, i, a) => l !== '' || i < a.length - 1).join('\n') + '\n', { mode: 0o600 });
 }
 
+// מחבר מערכת ימות לקו: בודק את הסיסמה, שומר גיבוי של השלוחה הראשית, ומגדיר אותה לקו
+async function connectYemotSystem(sys, pw, origin) {
+  const token = `${sys}:${pw}`;
+  const old = await getText(token, 'ivr2:ext.ini').catch(() => null);
+  if (!old || /password|token|login|סיסמ/i.test(String(old.message || '')) || (old.responseStatus !== 'OK' && !/not.?exist|לא קיים/i.test(String(old.message || '')))) {
+    return { error: `ימות המשיח לא אישרו את מספר המערכת והסיסמה. ${String(old?.message || '').slice(0, 120)}` };
+  }
+  try {
+    fs.mkdirSync(cfg.dataDir, { recursive: true });
+    fs.writeFileSync(`${cfg.dataDir}/ext-backup-${sys}-${Date.now()}.ini`, String(old.contents || ''), { mode: 0o600 });
+  } catch { /* לא קריטי */ }
+  const ini = ['type=api', "title=קו המייל והצ'אט", `api_link=${origin}/ivr?key=${cfg.key}`, 'api_url_post=yes'].join('\n');
+  const up = await uploadText(token, 'ivr2:ext.ini', ini).catch((e) => ({ message: e.message }));
+  if (up?.responseStatus !== 'OK') return { error: `לא הצלחתי לעדכן את השלוחה: ${String(up?.message || '').slice(0, 120)}` };
+  saveEnv({ YEMOT_TOKEN: [token, ...yemotTokens().filter((t) => !t.startsWith(`${sys}:`))].join(',') });
+  return { ok: true };
+}
+
+// חיבור מספר ימות נוסף ישר מהטלפון: רק לבעל הקו
+async function connectLineFlow(call) {
+  const kb = { min_digits: 8, max_digits: 11, sec_wait: 20, allow_empty: true, empty_val: 'X' };
+  const sys = String((await call.read([T('הקישו את מספר המערכת בימות המשיח שאותה מחברים לקו, ובסיום סולמית')], 'tap', kb)) || '').replace(/\D/g, '');
+  if (!/^0\d{8,10}$/.test(sys)) return speak(call, 'המספר לא תקין');
+  const pw = String((await call.read([T('הקישו את הסיסמה של המערכת, ובסיום סולמית')], 'tap', { min_digits: 1, max_digits: 20, sec_wait: 30, allow_empty: true, empty_val: 'X' })) || '').replace(/\D/g, '');
+  if (!pw) return;
+  const ok = await call.read([T('לחבר את הקו לשלוחה הראשית של המערכת'), { type: 'digits', data: sys }, T('? ההגדרות הקודמות שלה יישמרו בגיבוי. לאישור הקישו 1, לביטול 0')], 'tap', { max_digits: 1, min_digits: 1, sec_wait: 10, digits_allowed: [0, 1], allow_empty: true, empty_val: '0' });
+  if (ok !== '1') return speak(call, 'בוטל');
+  const r = await waitFor(call, connectYemotSystem(sys, pw, `${call.req.protocol}://${call.req.get('host')}`));
+  if (r.error) return speak(call, `החיבור נכשל. ${r.error}`);
+  await speak(call, 'הקו מחובר למספר החדש. השרת מתעדכן, ותוך כמה שניות אפשר להתקשר אליו');
+  if (process.env.NO_RESTART !== '1') setTimeout(() => process.exit(0), 3000);
+}
+
 function addSetupRoutes(app) {
   const guard = (req, res) => {
     const k = String(req.query.key || req.body?.key || '');
@@ -2271,6 +2396,28 @@ function addSetupRoutes(app) {
     }
     return true;
   };
+  // חיבור מערכת ימות לקו: מקלידים מספר מערכת וסיסמה, והשרת מגדיר את השלוחה הראשית בעצמו.
+  // ההגדרות הקודמות של השלוחה נשמרות בגיבוי בשרת לפני השינוי
+  app.get('/line', (req, res) => {
+    if (!guard(req, res)) return;
+    const sys = yemotTokens().map((t) => esc(t.split(':')[0])).join(', ') || 'אין עדיין';
+    res.set('cache-control', 'no-store').send(page('חיבור מספר טלפון לקו', `<p>מערכות מחוברות: <b dir="ltr">${sys}</b></p>
+<form method="post" action="/line"><input type="hidden" name="key" value="${esc(cfg.key)}">
+<p style="text-align:right"><label>מספר המערכת בימות המשיח<br><input name="sys" inputmode="tel" required dir="ltr" style="width:100%;padding:8px;font-size:16px" placeholder="0773202844"></label></p>
+<p style="text-align:right"><label>הסיסמה של המערכת<br><input name="pw" type="password" autocomplete="off" required style="width:100%;padding:8px;font-size:16px"></label></p>
+<p style="text-align:right"><label><input type="checkbox" name="ok" value="1" required> לחבר את הקו לשלוחה הראשית של המערכת (ההגדרות הקודמות שלה נשמרות בגיבוי)</label></p>
+<button class="btn" style="border:0;cursor:pointer">חבר את הקו</button></form>`));
+  });
+  app.post('/line', async (req, res) => {
+    if (!guard(req, res)) return;
+    const sys = String(req.body?.sys || '').replace(/\D/g, '');
+    const pw = String(req.body?.pw || '').trim();
+    if (!/^0\d{8,10}$/.test(sys) || !pw || /[,:\s]/.test(pw) || req.body?.ok !== '1') return res.status(400).send(page('חסרים פרטים', '<p>צריך מספר מערכת, סיסמה, ולסמן את האישור. חזרו אחורה ונסו שוב.</p>'));
+    const r = await connectYemotSystem(sys, pw, `${req.protocol}://${req.get('host')}`);
+    if (r.error) return res.status(400).send(page('החיבור נכשל', `<p>${esc(r.error)}</p>`));
+    res.send(page('הקו מחובר!', `<p>המספר <b dir="ltr">${esc(sys)}</b> מחובר עכשיו לקו המייל והצ׳אט. אפשר להתקשר אליו. השרת מופעל מחדש, ותוך כמה שניות הכל מוכן.</p>`));
+    if (process.env.NO_RESTART !== '1') setTimeout(() => process.exit(0), 800);
+  });
   app.get('/setup', (req, res) => {
     if (!guard(req, res)) return;
     const rows = SETUP_FIELDS.map(([k, label]) => {
@@ -2384,6 +2531,7 @@ function addWebRoutes(app) {
 
 // ---------- השרת ----------
 export function createApp() {
+  gscript.setSnapshotHook(alerts.onSnapshot);
   const app = express();
   app.use(express.urlencoded({ extended: true }));
   const router = YemotRouter({

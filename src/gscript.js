@@ -302,6 +302,11 @@ async function pullCall(k, action, args) {
   return enqueue(k, action, args, live ? 9000 : 2500);
 }
 
+// מי שרוצה לדעת על כל סנכרון (צינתוקים על מייל חדש)
+let snapHook = null;
+export const setSnapshotHook = (fn) => (snapHook = fn);
+export const snapshotOf = (k) => P(k).snap;
+
 // הסקריפט פונה לכאן: מוסר תמונת מצב ותוצאות, ומקבל בקשות חדשות
 export async function poll(k, body) {
   const s = P(k);
@@ -310,6 +315,7 @@ export async function poll(k, body) {
     s.snap = { unread: body.snap.unread.slice(0, 20), events: (body.snap.events || []).slice(0, 80), email: String(body.snap.email || '') };
     s.read = new Set([...s.read].filter((id) => s.snap.unread.some((m) => m.id === id)));
   }
+  if (body.snap && Array.isArray(body.snap.unread)) try { snapHook?.(k, s.snap.unread); } catch { /* לא קריטי */ }
   for (const r of body.results || []) s.waiting.get(r.id)?.(r), s.waiting.delete(r.id);
   const active = Date.now() - s.active < 4 * 60000;
   if (!s.jobs.length && body.wait && active) {
