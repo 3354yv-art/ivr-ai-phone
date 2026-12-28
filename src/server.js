@@ -2,7 +2,7 @@ import express from 'express';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { YemotRouter, CallError } from 'yemot-router2';
-import { cfg } from './config.js';
+import { cfg, adminKeyOk } from './config.js';
 import { clean, chunk } from './tts.js';
 import * as ai from './ai.js';
 import { warmUp as llmWarm } from './llm.js';
@@ -2390,7 +2390,7 @@ async function connectLineFlow(call) {
 function addSetupRoutes(app) {
   const guard = (req, res) => {
     const k = String(req.query.key || req.body?.key || '');
-    if (!cfg.key || k !== cfg.key) {
+    if (!adminKeyOk(k)) {
       res.status(403).send(page('אין גישה', '<p>הקישור לא תקין.</p>'));
       return false;
     }
@@ -2402,7 +2402,7 @@ function addSetupRoutes(app) {
     if (!guard(req, res)) return;
     const sys = yemotTokens().map((t) => esc(t.split(':')[0])).join(', ') || 'אין עדיין';
     res.set('cache-control', 'no-store').send(page('חיבור מספר טלפון לקו', `<p>מערכות מחוברות: <b dir="ltr">${sys}</b></p>
-<form method="post" action="/line"><input type="hidden" name="key" value="${esc(cfg.key)}">
+<form method="post" action="/line"><input type="hidden" name="key" value="${esc(String(req.query.key))}">
 <p style="text-align:right"><label>מספר המערכת בימות המשיח<br><input name="sys" inputmode="tel" required dir="ltr" style="width:100%;padding:8px;font-size:16px" placeholder="0773202844"></label></p>
 <p style="text-align:right"><label>הסיסמה של המערכת<br><input name="pw" type="password" autocomplete="off" required style="width:100%;padding:8px;font-size:16px"></label></p>
 <p style="text-align:right"><label><input type="checkbox" name="ok" value="1" required> לחבר את הקו לשלוחה הראשית של המערכת (ההגדרות הקודמות שלה נשמרות בגיבוי)</label></p>
@@ -2424,7 +2424,7 @@ function addSetupRoutes(app) {
       const set = process.env[k] ? ' (כבר מוגדר, השאר ריק כדי לא לשנות)' : '';
       return `<p style="text-align:right"><label>${esc(label)}${set}<br><input name="${k}" type="password" autocomplete="off" style="width:100%;padding:8px;font-size:16px"></label></p>`;
     }).join('');
-    res.send(page('הגדרת קו הטלפון', `<form method="post" action="/setup"><input type="hidden" name="key" value="${esc(cfg.key)}">${rows}<button class="btn" style="border:0;cursor:pointer">שמור</button></form>`));
+    res.send(page('הגדרת קו הטלפון', `<form method="post" action="/setup"><input type="hidden" name="key" value="${esc(String(req.query.key))}">${rows}<button class="btn" style="border:0;cursor:pointer">שמור</button></form>`));
   });
   app.post('/setup', (req, res) => {
     if (!guard(req, res)) return;

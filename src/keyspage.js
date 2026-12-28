@@ -2,7 +2,7 @@
 // הסוג מזוהה לבד, כל מפתח נבדק מול הספק לפני שמירה, והקו מתחלף ביניהם אוטומטית.
 // הדף פתוח רק עם המילה הסודית של הקו (IVR_KEY), כמו דף ההגדרות.
 import express from 'express';
-import { cfg } from './config.js';
+import { cfg, adminKeyOk } from './config.js';
 import { KINDS, addKeys, keysOf, listKeys, removeKey } from './keys.js';
 
 const esc = (x) => String(x).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -13,19 +13,19 @@ table{width:100%;border-collapse:collapse;margin-top:8px}td,th{border-bottom:1px
 
 const guard = (req, res) => {
   const k = String(req.query.key || req.body?.key || '');
-  if (!cfg.key || k !== cfg.key) {
+  if (!adminKeyOk(k)) {
     res.status(403).send(page('<p>הקישור לא תקין.</p>'));
     return false;
   }
   return true;
 };
 
-function view(msg = '') {
+function view(ak, msg = '') {
   const counts = Object.entries(KINDS).map(([k, name]) => `<li>${esc(name)}: <b>${keysOf(k).length}</b> מפתחות</li>`).join('');
-  const rows = listKeys().map((k) => `<tr><td>${esc(KINDS[k.kind] || k.kind)}</td><td dir="ltr">…${esc(k.tail)}</td><td>${new Date(k.t).toLocaleDateString('he-IL')}</td><td><form method="post" action="/keys/del"><input type="hidden" name="key" value="${esc(cfg.key)}"><input type="hidden" name="kind" value="${esc(k.kind)}"><input type="hidden" name="tail" value="${esc(k.tail)}"><button class="del">מחק</button></form></td></tr>`).join('');
+  const rows = listKeys().map((k) => `<tr><td>${esc(KINDS[k.kind] || k.kind)}</td><td dir="ltr">…${esc(k.tail)}</td><td>${new Date(k.t).toLocaleDateString('he-IL')}</td><td><form method="post" action="/keys/del"><input type="hidden" name="key" value="${esc(ak)}"><input type="hidden" name="kind" value="${esc(k.kind)}"><input type="hidden" name="tail" value="${esc(k.tail)}"><button class="del">מחק</button></form></td></tr>`).join('');
   return page(`<h2 style="margin-top:0">מפתחות API של הקו</h2>${msg}
 <p>מדביקים כאן כמה מפתחות שרוצים, כל מפתח בשורה (או מופרדים בפסיק). הסוג מזוהה לבד, וכל מפתח נבדק לפני שהוא נשמר. הקו מתחלף בין המפתחות אוטומטית, כך שיותר מפתחות = יותר שיחות במקביל ופחות הגבלות.</p>
-<form method="post" action="/keys"><input type="hidden" name="key" value="${esc(cfg.key)}">
+<form method="post" action="/keys"><input type="hidden" name="key" value="${esc(ak)}">
 <textarea name="keys" placeholder="gsk_...&#10;AIza...&#10;csk-..."></textarea>
 <p>סוג: <select name="kind"><option value="auto">זיהוי אוטומטי</option>${Object.entries(KINDS).map(([k, n]) => `<option value="${k}">${esc(n)}</option>`).join('')}</select></p>
 <button>שמור מפתחות</button></form>
@@ -38,17 +38,17 @@ export function addKeyRoutes(app) {
   const form = express.urlencoded({ extended: false, limit: '200kb' });
   app.get('/keys', (req, res) => {
     if (!guard(req, res)) return;
-    res.set('cache-control', 'no-store').send(view());
+    res.set('cache-control', 'no-store').send(view(String(req.query.key)));
   });
   app.post('/keys', form, async (req, res) => {
     if (!guard(req, res)) return;
     const r = await addKeys(req.body?.keys, String(req.body?.kind || 'auto'));
     const by = Object.entries(KINDS).map(([k, n]) => [n, r.added.filter((x) => x === k).length]).filter(([, c]) => c).map(([n, c]) => `${c} של ${n}`).join(', ');
-    res.set('cache-control', 'no-store').send(view(`<p class="ok">נוספו ${r.added.length} מפתחות${by ? ` (${esc(by)})` : ''}.${r.dup ? ` ${r.dup} כבר היו קיימים.` : ''}${r.bad ? ` ${r.bad} לא עבדו או שהסוג לא זוהה, ולא נשמרו.` : ''}</p>`));
+    res.set('cache-control', 'no-store').send(view(String(req.body.key), `<p class="ok">נוספו ${r.added.length} מפתחות${by ? ` (${esc(by)})` : ''}.${r.dup ? ` ${r.dup} כבר היו קיימים.` : ''}${r.bad ? ` ${r.bad} לא עבדו או שהסוג לא זוהה, ולא נשמרו.` : ''}</p>`));
   });
   app.post('/keys/del', form, (req, res) => {
     if (!guard(req, res)) return;
     removeKey(String(req.body?.kind || ''), String(req.body?.tail || ''));
-    res.redirect(303, `/keys?key=${encodeURIComponent(cfg.key)}`);
+    res.redirect(303, `/keys?key=${encodeURIComponent(String(req.body.key))}`);
   });
 }

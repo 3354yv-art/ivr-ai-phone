@@ -369,6 +369,17 @@ check('התאמה אישית: נשמר מהאיזור האישי ומ"תזכור
   check('חיבור מספר מהטלפון: מוסתר ממי שאינו בעל הקו', !said(NO.transcript, 'לחיבור מספר ימות נוסף'));
 }
 
+// ---- מפתח ניהול שני: נשמרת רק טביעת האצבע ----
+{
+  const crypto = await import('crypto');
+  process.env.IVR_KEY2_HASH = crypto.createHash('sha256').update('second-key-123').digest('hex');
+  const ok = await fetch(`${root}/line?key=second-key-123`);
+  const okH = await ok.text();
+  const bad = await fetch(`${root}/line?key=wrong`);
+  check('מפתח שני: פותח את דף החיבור, ומפתח שגוי לא', ok.status === 200 && okH.includes('חבר את הקו') && !okH.includes('value="secret"') && bad.status === 403);
+  delete process.env.IVR_KEY2_HASH;
+}
+
 // ---- דף המפתחות: הרבה מפתחות בבת אחת ----
 {
   const no = await fetch(`${root}/keys`);

@@ -1,4 +1,5 @@
 // כל ההגדרות נקראות ממשתני סביבה (קובץ .env בשרת)
+import crypto from 'crypto';
 import { keysOf, pick } from './keys.js';
 const list = (s) => (s || '').split(',').map((x) => x.trim()).filter(Boolean);
 
@@ -58,3 +59,12 @@ export const cfg = {
   mock: process.env.MOCK === '1',
   debug: process.env.DEBUG === '1',
 };
+
+// מפתח ניהול לדפי ההגדרות: המילה הסודית של הקו, או מפתח שני שרק טביעת האצבע שלו (sha256) שמורה בשרת
+export function adminKeyOk(k) {
+  k = String(k || '');
+  if (!k) return false;
+  if (cfg.key && k === cfg.key) return true;
+  const h = process.env.IVR_KEY2_HASH || '';
+  return !!h && crypto.createHash('sha256').update(k).digest('hex') === h.toLowerCase();
+}
