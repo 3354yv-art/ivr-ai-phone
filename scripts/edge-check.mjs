@@ -14,8 +14,9 @@ async function tryOne(voice, rate, fmt) {
     console.log(`EDGE ${voice} ${rate || '-'} ${fmt} fail ${String(e.message).slice(0, 120)}`);
   }
 }
-await tryOne('he-IL-AvriNeural', '+15%', OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
-await tryOne('he-IL-AvriNeural', '', OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
 await tryOne('he-IL-AvriNeural', '', OUTPUT_FORMAT.AUDIO_24KHZ_96KBITRATE_MONO_MP3);
-await tryOne('en-US-AriaNeural', '', OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
+await tryOne('he-IL-AvriNeural', 1.15, OUTPUT_FORMAT.AUDIO_24KHZ_96KBITRATE_MONO_MP3);
+await tryOne('he-IL-AvriNeural', '15%', OUTPUT_FORMAT.AUDIO_24KHZ_96KBITRATE_MONO_MP3);
+await tryOne('he-IL-AvriNeural', 'fast', OUTPUT_FORMAT.AUDIO_24KHZ_96KBITRATE_MONO_MP3);
+await tryOne('he-IL-AvriNeural', '+15%', OUTPUT_FORMAT.AUDIO_24KHZ_96KBITRATE_MONO_MP3);
 process.exit(0);
