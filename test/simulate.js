@@ -107,7 +107,7 @@ check('state לא מוכר נדחה', bad.status === 400);
 
 // ---- שיחה ב: עכשיו המייל עובד ישירות ----
 const B = await drive('callB', ['1', '1', '2', '2', 'תודה רבה', '1', '3', '3', '0']);
-check('שיחה ב: המייל עובד ללא הרשמה נוספת', B.used === B.total && ended(B.transcript) && said(B.transcript, 'יש 2 הודעות'));
+check('שיחה ב: המייל עובד ללא הרשמה נוספת', B.used === B.total && ended(B.transcript) && said(B.transcript, '2 מיילים חדשים'));
 check('שיחה ב: תשובה נשלחה דרך הג׳ימייל', (globalThis.__mockSent || []).some((x) => x.via === 'gmail' && x.body === 'תודה רבה'));
 
 // ---- חיבור בהקשה: כתובת + סיסמת אפליקציה ----
@@ -248,7 +248,7 @@ check('התאמה אישית: נשמר מהאיזור האישי ומ"תזכור
   const QC = await drive('callQc', ['4', 'תדבר לאט', 'עזרה', 'תדבר בקצב רגיל', 'די', '0']);
   check('פקודות מהירות: מהירות דיבור ועזרה', said(QC.transcript, 'אדבר לאט') && said(QC.transcript, 'חזרתי לקצב רגיל'));
   const QV = await drive('callQv', ['4', 'איזה קולות יש', 'תחליף קול', 'די', '0']);
-  check('קולות: רשימה והחלפה בקול', (said(QV.transcript, 'קולות') || said(QV.transcript, 'קול אחד')) && (said(QV.transcript, 'עברתי ל') || said(QV.transcript, 'לא הופעלה')));
+  check('קולות: רשימה והחלפה בקול', (said(QV.transcript, 'קולות') || said(QV.transcript, 'קול אחד')) && (said(QV.transcript, 'עברתי ל') || said(QV.transcript, 'קול אחד')));
   {
     const { quickRoute } = await import('../src/ai.js');
     check('ניתוב מהיר: פקודות ברורות', quickRoute('תקריא לי את המיילים החדשים')?.action === 'mail' && quickRoute('תוסיף משימה לקנות חלב')?.title === 'לקנות חלב' && quickRoute('מה מזג האוויר בצפת')?.city === 'צפת' && quickRoute('תחפש מתמחים טופ') === null && quickRoute('תחפש מתמחים טופ ותיכנס לשם')?.enter === true);
@@ -304,11 +304,11 @@ check('התאמה אישית: נשמר מהאיזור האישי ומ"תזכור
   // מענה למייל עם ההקלטה עצמה כקובץ מצורף
   const MA = await drive('callMa', ['1', '2', '3', 'הקלטה', '3', '3', '0']);
   const au = (globalThis.__audioSent || []).find((x) => x.action === 'replyAudio');
-  check('מייל: מענה בהקלטה מצורפת', au?.id === 'm1' && Buffer.from(au.b64, 'base64').toString() === 'RIFF-mock' && said(MA.transcript, 'התשובה נשלחה') && MA.used === MA.total);
+  check('מייל: מענה בהקלטה מצורפת', au?.id === 'm1' && Buffer.from(au.b64, 'base64').toString() === 'RIFF-mock' && said(MA.transcript, 'נשלח') && MA.used === MA.total);
   // מייל חדש בהקשת כתובת ודיבור שהופך לטקסט
   const MN = await drive('callMn', ['1', '7', '2', 'a@b.com', 'נושא חשוב', '2', 'תוכן המייל', '1', '3', '3', '0']);
   const sn = (globalThis.__audioSent || []).find((x) => x.action === 'send');
-  check('מייל חדש: כתובת בהקשה ותוכן בדיבור', sn?.to === 'a@b.com' && sn.body === 'תוכן המייל' && sn.subject === 'נושא חשוב' && said(MN.transcript, 'המייל נשלח'));
+  check('מייל חדש: כתובת בהקשה ותוכן בדיבור', sn?.to === 'a@b.com' && sn.body === 'תוכן המייל' && sn.subject === 'נושא חשוב' && said(MN.transcript, 'נשלח'));
   // עוזר AI שמבצע פעולות בצ'אט
   const CA = await drive('callCa', ['4', 'מה יש לי בצאט', 'תקריא את הצאט עם שמעון', 'תשלח בצאט לשמעון אני בדרך', '1', 'די', '0']);
   check('עוזר AI: רשימת צ׳אטים, הקראה ושליחה אחרי אישור', said(CA.transcript, 'שמעון לוי') && said(CA.transcript, 'מתי נפגשים') && (globalThis.__chatSent || []).includes('אני בדרך'));
@@ -319,7 +319,7 @@ check('התאמה אישית: נשמר מהאיזור האישי ומ"תזכור
   const SU = await drive('callSu', ['1', '4', '3', '3', '0']);
   check('מייל: סיכום קצר', said(SU.transcript, 'בקצרה') && SU.used === SU.total);
   const VC = await drive('callVc', ['1', '9', 'תענה לו', '1', '2', '3', '3', '0']);
-  check('מייל: פקודה קולית "תענה" ותשובה מוכנה', said(VC.transcript, 'התשובה נשלחה') && VC.used === VC.total && ended(VC.transcript));
+  check('מייל: פקודה קולית "תענה" ותשובה מוכנה', said(VC.transcript, 'נשלח') && VC.used === VC.total && ended(VC.transcript));
   // פקודה קולית מהתפריט הראשי עוברת לעוזר שמבצע פעולות
   const MV = await drive('callMv', ['9', 'תקריא לי את המיילים החדשים', 'די', '0']);
   check('תפריט ראשי: פקודה קולית מקריאה את המיילים', said(MV.transcript, 'פגישה מחר') && MV.used === MV.total && ended(MV.transcript));

@@ -22,7 +22,7 @@ import * as gchat from './gchat.js';
 import * as alerts from './alerts.js';
 import { tokens as yemotTokens, uploadText, getText } from './yemot.js';
 import { addKeyRoutes } from './keyspage.js';
-import { voiceFile, googleVoiceOn, DEFAULT_VOICE, RATES, VOICES, VOICE_CATS, voicesIn, catOf } from './voice.js';
+import { voiceFile, googleVoiceOn, DEFAULT_VOICE, RATES, VOICES, VOICE_CATS, voicesIn, catOf, voiceAvailable, defaultVoice, edgeVoiceOn } from './voice.js';
 import { getSetting, setSetting as setLineSetting, addRule, listRules, removeRule } from './rules.js';
 import { addMyRoutes } from './my.js';
 import { addHomeRoutes } from './home.js';
@@ -40,7 +40,7 @@ const isControl = (e) => e instanceof CallError;
 // הקול של המתקשר: קול גוגל שבחר (או ברירת המחדל), או הקול הרגיל של ימות
 const voiceOf = (call) => {
   const s = users.getSettings(call.phone);
-  return { voice: s.voice || (googleVoiceOn() ? DEFAULT_VOICE : 'yemot'), rate: RATES[s.speed] || 1 };
+  return { voice: s.voice && voiceAvailable(s.voice) ? s.voice : defaultVoice(), rate: RATES[s.speed] || RATES.normal };
 };
 // הודעה להשמעה: קובץ בקול של גוגל אם אפשר, אחרת טקסט בקול של ימות
 async function say(call, text) {
@@ -63,7 +63,7 @@ async function ask(call, text, allowed, opts = {}) {
 
 // פקודה קולית במקום הקשה: מקשיבים, ומתאימים את מה שנאמר לאחת האפשרויות. מחזיר את המקש, או null
 async function voicePick(call, options) {
-  const t = await listen(call, 'אמרו מה לעשות', 8, null);
+  const t = await listen(call, 'מה לעשות?', 8, null);
   const hit = t && options.find(([re]) => re.test(t));
   if (!hit) {
     await speak(call, t ? `לא הבנתי: ${t}` : 'לא שמעתי');
@@ -264,7 +264,7 @@ async function chatMode(call, opts = {}) {
   const prev = users.getLastChat(call.phone);
   const history = prev ? [...prev] : [];
   const persona = () => users.personaOf(call.phone);
-  let prompt = opts.prompt || (call.chatHintGiven ? 'כן?' : 'דברו אחרי הצליל, ובסיום הקישו סולמית');
+  let prompt = opts.prompt || (call.chatHintGiven ? 'כן?' : 'דברו אחרי הצליל, וסולמית בסוף');
   let sources = [];
   let lastQuery = '';
   let searchPage = 1;
@@ -327,11 +327,11 @@ async function chatMode(call, opts = {}) {
       users.setSetting(call.phone, 'speed', 'normal');
       cmd = 'חזרתי לקצב רגיל';
     } else if (/^(תחליף|החלף|תשנה|שנה) (את ה)?קול|^קול אחר$/.test(qq)) {
-      const vs = VOICES.filter((x) => x.id !== 'yemot');
-      if (!googleVoiceOn() || !vs.length) cmd = 'החלפת קולות עדיין לא הופעלה בקו';
+      const vs = VOICES.filter((x) => x.id !== 'yemot' && voiceAvailable(x.id));
+      if (vs.length < 2) cmd = 'בקו יש כרגע קול אחד';
       else {
         const named = vs.find((x) => qq.includes(x.name.replace(/^קול /, '')));
-        const cur = users.getSettings(call.phone).voice || DEFAULT_VOICE;
+        const cur = users.getSettings(call.phone).voice || defaultVoice();
         // "תחליף קול טבעי" / "ברור" / "פשוט": מסתובבים רק בתוך הקטגוריה
         const wantCat = /טבעי/.test(qq) ? 'natural' : /ברור/.test(qq) ? 'clear' : /פשוט/.test(qq) ? 'simple' : null;
         const pool = wantCat ? vs.filter((x) => catOf(x).id === wantCat) : vs;
@@ -340,7 +340,8 @@ async function chatMode(call, opts = {}) {
         cmd = `עברתי ל${next.name}, מה${catOf(next).name}. ככה אני נשמע עכשיו. אפשר לומר שוב תחליף קול`;
       }
     } else if (/^(איזה|אילו) קולות( יש)?$/.test(qq)) {
-      cmd = googleVoiceOn() ? `יש ${VOICES.length} קולות, בשלוש קטגוריות. ${VOICE_CATS.map((c) => `${c.name}: ${voicesIn(c.id).map((x) => x.name).join(', ')}`).join('. ')}. כדי לעבור, אמרו למשל תחליף קול טבעי, או תחליף קול לדוד` : 'בקו יש כרגע קול אחד';
+      const cats = VOICE_CATS.map((c) => [c, voicesIn(c.id).filter((x) => voiceAvailable(x.id))]).filter(([, v]) => v.length);
+      cmd = cats.length > 1 ? `${cats.map(([c, v]) => `${c.name}: ${v.map((x) => x.name).join(', ')}`).join('. ')}. כדי לעבור, אמרו תחליף קול` : 'בקו יש כרגע קול אחד';
     } else if (/^(עזרה|מה אתה יודע לעשות|מה אפשר לעשות|מה אפשר לבקש|מה אתה יכול לעשות)$/.test(qq)) {
       cmd = 'אפשר לשאול אותי כל שאלה, לבקש שאחפש משהו, ואחר כך לומר תיכנס לשם. אפשר לבקש מייל, יומן, משימות, אנשי קשר וקבצים מהדרייב, להיכנס למתמחים טופ, ולבקש שאזכור משהו או אשכח אותו, ולומר תחליף קול. אפשר גם לחשב, לשמוע פרשת השבוע, דף יומי וזמני היום, לדעת שער דולר, ולנהל פתקים ורשימת קניות. אפשר גם לנהל את החשבון בקול: מה מחובר אצלי, תנתק את גוגל, תקבע לי סיסמה לאתר, וקוד כניסה לאתר. באמצע הקראה, הקשה על מקש עוצרת אותי ואפשר לדבר. אפשר גם לומר תדבר לאט, תדבר מהר, תחזור על זה, היסטוריה, או תפריט';
     } else if (/^(תענה|תדבר)? ?(בקצרה|קצר|יותר קצר|תקצר)( מעכשיו| תמיד)?$/.test(qq)) {
@@ -1694,17 +1695,17 @@ async function mailModeInner(call) {
   if (!prov) return registerFlow(call);
   const msgs = await waitFor(call, prov.unread(5));
   if (!msgs.length) {
-    const c = await ask(call, 'אין הודעות חדשות. למייל חדש הקישו 1, לחזרה 0', [0, 1], { sec_wait: 7, allow_empty: true, empty_val: '0' });
+    const c = await ask(call, 'אין מיילים חדשים. מייל חדש 1, חזרה 0', [0, 1], { sec_wait: 7, allow_empty: true, empty_val: '0' });
     if (c === '1') await composeFlow(call);
     return;
   }
-  await speak(call, `יש ${msgs.length} הודעות חדשות`);
+  await speak(call, msgs.length === 1 ? 'מייל חדש אחד' : `${msgs.length} מיילים חדשים`);
   for (let i = 0; i < msgs.length; i++) {
     const m = msgs[i];
     let stay = true;
     while (stay) {
       const long = String(m.text || '').length > 900;
-      let c = await ask(call, `הודעה ${i + 1} מאת ${m.from}, בנושא ${m.subject}. ${long ? 'המייל ארוך. ' : ''}לשמיעה הקישו 1, למענה 2, להודעה הבאה 3, לסיכום קצר 4, למייל חדש 7, לפקודה קולית 9, לתפריט הראשי 0`, [0, 1, 2, 3, 4, 7, 9], { sec_wait: 8, allow_empty: true, empty_val: '3' });
+      let c = await ask(call, `${i + 1}, מ${m.from}, ${m.subject}. ${long ? 'מייל ארוך. ' : ''}שמיעה 1, מענה 2, הבא 3, סיכום 4, מייל חדש 7, פקודה קולית 9, תפריט 0`, [0, 1, 2, 3, 4, 7, 9], { sec_wait: 8, allow_empty: true, empty_val: '3' });
       if (c === '9') c = (await voicePick(call, [[/סכם|סיכום|בקצרה/, '4'], [/תקריא|תשמיע|שמיעה|מה כתוב/, '1'], [/תענה|תשובה|להשיב|מענה/, '2'], [/הבא|הבאה|דלג|תמשיך/, '3'], [/חדש|תשלח|לכתוב/, '7'], [/תפריט|יציאה|די|חזרה/, '0']])) || '';
       if (c === '0') return;
       if (c === '4') {
@@ -1722,7 +1723,7 @@ async function mailModeInner(call) {
       }
     }
   }
-  await speak(call, 'אלו היו כל ההודעות החדשות');
+  await speak(call, 'זה הכל');
 }
 
 // תשובות מוכנות: 4 משפטים קבועים שכל מתקשר יכול לשנות באיזור האישי
@@ -1750,26 +1751,26 @@ async function recordWav(call, prompt, maxLen = 120, withText = false) {
 // מחזיר { text, wav } או null בביטול. audio=false כשאי אפשר לצרף הקלטה (צ'אט, או חיבור ישן)
 async function composeBody(call, audio = true) {
   const rp = repliesOf(call);
-  const c = await ask(call, `לתשובה מוכנה הקישו 1, לדיבור שייכתב כטקסט 2${audio ? ', לשליחת ההקלטה עצמה 3, לטקסט יחד עם ההקלטה 4' : ''}, לביטול 0`, audio ? [0, 1, 2, 3, 4] : [0, 1, 2], { sec_wait: 9, allow_empty: true, empty_val: '0' });
+  const c = await ask(call, `תשובה מוכנה 1, דיבור שנכתב 2${audio ? ', הקלטה 3, טקסט והקלטה 4' : ''}, ביטול 0`, audio ? [0, 1, 2, 3, 4] : [0, 1, 2], { sec_wait: 9, allow_empty: true, empty_val: '0' });
   if (c === '1') {
-    const n = await ask(call, `${rp.map((x, i) => `ל${x}, ${i + 1}`).join('. ')}. לביטול 0`, [0, 1, 2, 3, 4], { sec_wait: 9, allow_empty: true, empty_val: '0' });
+    const n = await ask(call, `${rp.map((x, i) => `${x}, ${i + 1}`).join('. ')}. ביטול 0`, [0, 1, 2, 3, 4], { sec_wait: 9, allow_empty: true, empty_val: '0' });
     return rp[Number(n) - 1] ? { text: rp[Number(n) - 1] } : null;
   }
   if (c === '2') {
     for (let k = 0; k < 3; k++) {
-      const text = await listen(call, 'דברו אחרי הצליל, ובסיום הקישו סולמית', 90, null);
+      const text = await listen(call, 'דברו אחרי הצליל, וסולמית בסוף', 90, null);
       if (!text) {
         await speak(call, 'לא שמעתי דבר');
         return null;
       }
-      const ok = await ask(call, `כתבתי: ${text}. לאישור הקישו 1, להקלטה מחדש 2, לביטול 0`, [0, 1, 2], { sec_wait: 10, allow_empty: true, empty_val: '0' });
+      const ok = await ask(call, `${text}. לשלוח 1, מחדש 2, ביטול 0`, [0, 1, 2], { sec_wait: 10, allow_empty: true, empty_val: '0' });
       if (ok === '1') return { text };
       if (ok !== '2') return null;
     }
     return null;
   }
   if (c === '3' || c === '4') {
-    const r = await recordWav(call, 'הקליטו את ההודעה אחרי הצליל, ובסיום הקישו סולמית', 180, c === '4');
+    const r = await recordWav(call, 'הקליטו אחרי הצליל, וסולמית בסוף', 180, c === '4');
     if (!r) return null;
     return { text: c === '4' ? r.text || '' : '', wav: r.wav };
   }
@@ -1784,14 +1785,14 @@ async function replyFlow(call, prov, m) {
     await waitFor(call, gscript.call(g.url, g.secret, 'replyAudio', { id: m.uid, body: body.text || 'מצורפת הודעה קולית', b64: body.wav.toString('base64') }));
   } else await waitFor(call, prov.sendReply(m, body.text));
   prov.markRead(m.uid).catch(() => {});
-  await speak(call, 'התשובה נשלחה');
+  await speak(call, 'נשלח');
 }
 
 // מייל חדש: כתובת בהקשה או איש קשר בדיבור, נושא בדיבור, ותוכן בכל אחת מהדרכים
 async function composeFlow(call) {
   const g = users.getGScript(call.phone);
   if (!g) return speak(call, 'שליחת מייל חדש עובדת עם חשבון גוגל מחובר. מחברים מהתפריט הראשי: איזור אישי בהקשה 6, ואז 2 ו-1');
-  const how = await ask(call, 'למי לשלוח? לאיש קשר בדיבור הקישו 1, להקשת כתובת מייל 2, לביטול 0', [0, 1, 2], { sec_wait: 8, allow_empty: true, empty_val: '0' });
+  const how = await ask(call, 'למי? איש קשר בדיבור 1, הקשת כתובת 2, ביטול 0', [0, 1, 2], { sec_wait: 8, allow_empty: true, empty_val: '0' });
   let to = '';
   if (how === '1') {
     const name = await listen(call, 'אמרו את שם איש הקשר', 8, null);
@@ -1807,12 +1808,12 @@ async function composeFlow(call) {
     to = String(typed || '').trim().toLowerCase();
     if (!EMAIL_RE.test(to)) return speak(call, 'הכתובת לא תקינה');
   } else return;
-  const subject = (await listen(call, 'אמרו את נושא המייל, או הקישו סולמית לדילוג', 15, null)) || '';
+  const subject = (await listen(call, 'נושא? או סולמית לדילוג', 15, null)) || '';
   const body = await composeBody(call, true);
   if (!body) return speak(call, 'בוטל, לא נשלח');
   if (body.wav) await waitFor(call, gscript.call(g.url, g.secret, 'sendAudio', { to, subject, body: body.text || 'מצורפת הודעה קולית', b64: body.wav.toString('base64') }));
   else await waitFor(call, gscript.call(g.url, g.secret, 'send', { to, subject, body: body.text }));
-  await speak(call, 'המייל נשלח');
+  await speak(call, 'נשלח');
 }
 
 // ---------- צינתוקים ----------
@@ -1872,7 +1873,7 @@ async function chatGoogleMode(call) {
       alerts.chatSeen(users.normPhone(call.phone));
       if (!list.length) return speak(call, 'אין עדיין שיחות בצ׳אט');
       const nu = list.filter((x) => x.unread).length;
-      const c = await call.read([await say(call, `${nu ? `יש ${nu} שיחות עם הודעות חדשות. ` : ''}${list.map((x, i) => `ל${x.name}${x.unread ? ', חדש' : ''}, ${i + 1}`).join('. ')}. לחזרה, 0`)], 'tap', { max_digits: 1, min_digits: 1, sec_wait: 9, digits_allowed: [0, ...list.map((_, i) => i + 1)], allow_empty: true, empty_val: '0' });
+      const c = await call.read([await say(call, `${list.map((x, i) => `${x.name}${x.unread ? ', חדש' : ''}, ${i + 1}`).join('. ')}. חזרה, 0`)], 'tap', { max_digits: 1, min_digits: 1, sec_wait: 9, digits_allowed: [0, ...list.map((_, i) => i + 1)], allow_empty: true, empty_val: '0' });
       const sp = list[Number(c) - 1];
       if (!sp) return;
       await chatSpace(call, g, sp);
@@ -1893,8 +1894,8 @@ async function chatSpace(call, g, sp) {
       return speak(call, chatErr(e));
     }
     gchat.markRead(g, sp.id);
-    await speak(call, ms.length ? `השיחה עם ${sp.name}. ${ms.map((m) => `${m.self ? 'אתה כתבת' : `${m.who} כתב`}: ${m.text || 'הודעה בלי טקסט'}`).join('. ')}` : `אין הודעות בשיחה עם ${sp.name}`);
-    let c = await ask(call, 'לתשובה הקישו 1, לשמיעה שוב 2, להודעות קודמות 3, לפקודה קולית 9, לרשימת השיחות 0', [0, 1, 2, 3, 9], { sec_wait: 8, allow_empty: true, empty_val: '0' });
+    await speak(call, ms.length ? ms.map((m) => `${m.self ? 'אתה כתבת' : `${m.who} כתב`}: ${m.text || 'הודעה בלי טקסט'}`).join('. ') : 'אין הודעות');
+    let c = await ask(call, 'תשובה 1, שוב 2, קודמות 3, פקודה קולית 9, חזרה 0', [0, 1, 2, 3, 9], { sec_wait: 8, allow_empty: true, empty_val: '0' });
     if (c === '9') c = (await voicePick(call, [[/תענה|תשובה|להשיב|תכתוב|תשלח/, '1'], [/שוב|עוד פעם|תחזור/, '2'], [/קודמות|ישנות|לפני/, '3'], [/רשימה|שיחות|חזרה|די|יציאה/, '0']])) || '2';
     if (c === '0') return;
     if (c === '3') n = Math.min(n + 5, 25);
@@ -1906,7 +1907,7 @@ async function chatSpace(call, g, sp) {
       }
       try {
         await waitFor(call, gchat.send(g, sp.id, body.text));
-        await speak(call, 'ההודעה נשלחה');
+        await speak(call, 'נשלח');
       } catch (e) {
         if (isControl(e)) throw e;
         await speak(call, chatErr(e));
@@ -2028,14 +2029,11 @@ async function settingsMode(call) {
       continue;
     }
     if (c === '1') {
-      if (!googleVoiceOn()) {
-        await speak(call, 'בחירת קולות עדיין לא הופעלה בקו. המנהל צריך להגדיר מפתח של גוגל קלאוד');
-        continue;
-      }
-      const cn = await ask(call, `${VOICE_CATS.map((c, i) => `ל${c.name}, ${i + 1}`).join('. ')}. לחזרה, 0`, [0, ...VOICE_CATS.map((_, i) => i + 1)], { sec_wait: 8, allow_empty: true, empty_val: '0' });
-      const cat = VOICE_CATS[Number(cn) - 1];
+      const cats = VOICE_CATS.filter((c) => voicesIn(c.id).some((x) => voiceAvailable(x.id)));
+      const cn = cats.length > 1 ? await ask(call, `${cats.map((c, i) => `${c.name}, ${i + 1}`).join('. ')}. חזרה, 0`, [0, ...cats.map((_, i) => i + 1)], { sec_wait: 8, allow_empty: true, empty_val: '0' }) : '1';
+      const cat = cats[Number(cn) - 1];
       if (!cat) continue;
-      const vs = voicesIn(cat.id);
+      const vs = voicesIn(cat.id).filter((x) => voiceAvailable(x.id));
       const n = await call.read([await say(call, `${vs.map((x, i) => `ל${x.name}, ${i + 1}`).join('. ')}. הקישו את המספר וסולמית. לחזרה, 0 וסולמית`)], 'tap', { max_digits: 2, min_digits: 1, sec_wait: 10, allow_empty: true, empty_val: '0' });
       const pick = vs[Number(n) - 1];
       if (pick) {
@@ -2051,11 +2049,11 @@ async function settingsMode(call) {
       users.setSetting(call.phone, 'alwaysSearch', !as);
       await speak(call, as ? 'מעכשיו העוזר יענה מהידע שלו, ויחפש רק כשצריך' : 'מעכשיו העוזר יחפש ברשת בכל שאלה');
     } else if (c === '3') {
-      if (!googleVoiceOn()) {
-        await speak(call, 'שינוי מהירות זמין רק עם הקולות של גוגל, שעדיין לא הופעלו בקו');
+      if (voiceOf(call).voice === 'yemot') {
+        await speak(call, 'שינוי מהירות לא זמין בקול הרגיל של המערכת. בחרו קול אחר בהקשה 1');
         continue;
       }
-      const n = await ask(call, 'לדיבור איטי, 1. רגיל, 2. מהיר, 3', [1, 2, 3], { sec_wait: 7, allow_empty: true, empty_val: '2' });
+      const n = await ask(call, 'איטי, 1. רגיל, 2. מהיר, 3', [1, 2, 3], { sec_wait: 7, allow_empty: true, empty_val: '2' });
       users.setSetting(call.phone, 'speed', { 1: 'slow', 2: 'normal', 3: 'fast' }[n]);
       await speak(call, 'נשמר. ככה אני מדבר עכשיו');
     }
@@ -2231,12 +2229,12 @@ async function webMode(call) {
 
 // מה חדש אצל המתקשר, לברכה: מיילים שלא נקראו (מהסנכרון) והודעות חדשות בצ'אט
 function newsLine(call) {
-  if (!users.getGScript(call.phone)) return users.getUser(call.phone) ? '' : 'לחיבור המייל והצ׳אט, הקישו 6 ואז 2. ';
+  if (!users.getGScript(call.phone)) return users.getUser(call.phone) ? '' : 'לחיבור המייל, 6 ואז 2. ';
   const k = users.normPhone(call.phone);
   const mails = (gscript.snapshotOf(k)?.unread || []).length;
   const chats = alerts.chatNewCount(k);
   const parts = [mails ? (mails === 1 ? 'מייל חדש אחד' : `${mails} מיילים חדשים`) : '', chats ? (chats === 1 ? 'שיחה אחת עם הודעות חדשות בצ׳אט' : `${chats} שיחות עם הודעות חדשות בצ׳אט`) : ''].filter(Boolean);
-  return parts.length ? `יש לך ${parts.join(' ו')}. ` : 'אין מיילים חדשים. ';
+  return parts.length ? `${parts.join(', ')}. ` : '';
 }
 
 // ---------- התפריט הראשי ----------
@@ -2273,9 +2271,9 @@ async function handlerInner(call) {
   let silent = 0;
   while (true) {
     const nm = users.nameOf(call.phone);
-    const hello = first ? `שלום${nm ? ` ${nm}` : ''}${isDonor(call.phone) ? ', ותודה שאתה מתומכי הקו' : ''}, הגעתם לקו המייל והצ׳אט. ` : '';
+    const hello = first ? `שלום${nm ? ` ${nm}` : ''}${isDonor(call.phone) ? ', תודה שאתה מתומכי הקו' : ''}. ` : '';
     const news = first ? newsLine(call) : '';
-    let d = await ask(call, `${hello}${news}למייל, הקישו 1. לצ׳אט, 2. לשיחה עם AI, 3. לעוזר AI שמבצע פעולות במייל ובצ׳אט, 4. לחיפוש ואתרים, 5. לאיזור האישי והגדרות קול, 6. לפקודה קולית, 9. ליציאה, 0`, [0, 1, 2, 3, 4, 5, 6, 9], { sec_wait: 6, allow_empty: true, empty_val: 'E' });
+    let d = await ask(call, `${hello}${news}מייל, 1. צ׳אט, 2. שיחה עם AI, 3. עוזר שמבצע פעולות, 4. חיפוש ואתרים, 5. הגדרות, 6. פקודה קולית, 9. יציאה, 0`, [0, 1, 2, 3, 4, 5, 6, 9], { sec_wait: 6, allow_empty: true, empty_val: 'E' });
     if (d === '9') {
       // פקודה קולית מהתפריט הראשי: מייל וצ'אט ישר, וכל דבר אחר עובר לעוזר שמבצע פעולות
       const t = await listen(call, 'אמרו מה לעשות. למשל: תקריא לי את המיילים, או תכתוב לדוד בצ׳אט שאני מאחר', 15, null);
