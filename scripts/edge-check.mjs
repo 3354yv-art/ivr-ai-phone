@@ -1,5 +1,7 @@
 // בדיקה של הקול החינמי מהשרת: כמה משפטים, כמה פעמים
 import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
+import { clean } from '../src/tts.js';
+import { synth, EDGE_VOICE } from '../src/voice.js';
 async function raw(text) {
   const t0 = Date.now();
   const tts = new MsEdgeTTS();
@@ -13,8 +15,9 @@ async function raw(text) {
     return `fail after bytes=${Buffer.concat(parts).length} ms=${Date.now() - t0} ${String(e.message).slice(0, 60)}`;
   }
 }
-const texts = ['שלום, יש לך שני מיילים חדשים', 'שלום, יש לך שני מיילים חדשים. מייל ראשון מדוד כהן, בנושא פגישה מחר', 'מייל, 1. צ׳אט, 2. הגדרות, 6'];
-for (const t of texts) for (let i = 0; i < 2; i++) console.log(`EDGE [${t.length}] #${i} ${await raw(t)}`);
+const texts = ['שלום, יש לך שני מיילים חדשים. מייל ראשון מדוד כהן, בנושא פגישה מחר', 'מייל, 1. צ׳אט, 2. הגדרות, 6', 'מייל, 1. צאט, 2. הגדרות, 6'].map(clean);
+for (const t of texts) console.log(`EDGE [${t}] ${await raw(t)}`);
+for (const r of [1.15]) { const t0 = Date.now(); try { const x = await synth(clean('שלום, יש לך שני מיילים חדשים. מייל ראשון מדוד'), EDGE_VOICE, r); console.log(`EDGE synth ${x.wav ? 'wav=' + x.wav.length : 'mp3=' + x.mp3.length} ms=${Date.now() - t0}`); } catch (e) { console.log('EDGE synth fail ' + e.message); } }
 let ff = 'no';
 try { const { execSync } = await import('child_process'); ff = execSync('ffmpeg -version').toString().split('\n')[0]; } catch {}
 console.log(`EDGE ffmpeg: ${ff}`);
