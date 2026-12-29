@@ -1,6 +1,7 @@
 // דיבור בקול של גוגל קלאוד (ברור יותר מהקול הרגיל של ימות).
 // הטקסט הופך לקובץ שמע, עולה לתיקייה במערכת של ימות, ומושמע משם. קבצים נשמרים במטמון לפי התוכן.
 import crypto from 'crypto';
+import { spawn } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import { cfg } from './config.js';
@@ -43,21 +44,45 @@ export const voiceAvailable = (v) => v === 'yemot' || (isEdge(v) ? edgeVoiceOn()
 // הקול ברירת המחדל: גוגל אם יש מפתח, אחרת הקול החינמי, אחרת ימות
 export const defaultVoice = () => (googleVoiceOn() ? DEFAULT_VOICE : edgeVoiceOn() ? EDGE_VOICE : 'yemot');
 
-// קול חינמי (mp3); ימות ממירה אותו לקובץ שמע רגיל בהעלאה
+// קול חינמי. השירות של מיקרוסופט לא מקבל הגדרת מהירות, אז מאיצים את ההקלטה עצמה עם ffmpeg
+// (ובאותה הזדמנות ממירים לקובץ שמע של טלפון). בלי ffmpeg מחזירים mp3, וימות ממירה אותו בהעלאה
+let ffmpegOk = null;
+function ffmpeg(args, input) {
+  return new Promise((resolve, reject) => {
+    const p = spawn('ffmpeg', args, { stdio: ['pipe', 'pipe', 'ignore'] });
+    const out = [];
+    p.on('error', reject);
+    p.stdout.on('data', (c) => out.push(c));
+    p.on('close', (code) => (code === 0 ? resolve(Buffer.concat(out)) : reject(new Error(`ffmpeg ${code}`))));
+    p.stdin.on('error', () => {});
+    p.stdin.end(input);
+  });
+}
 async function edgeSynth(text, voice, rate) {
   const tts = new MsEdgeTTS();
-  await tts.setMetadata(voice.slice(5), OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
-  const pct = `${rate >= 1 ? '+' : ''}${Math.round((rate - 1) * 100)}%`;
-  const { audioStream } = tts.toStream(text, { rate: pct });
+  await tts.setMetadata(voice.slice(5), OUTPUT_FORMAT.AUDIO_24KHZ_96KBITRATE_MONO_MP3);
+  const { audioStream } = tts.toStream(text);
   const parts = [];
-  const done = (async () => {
-    for await (const c of audioStream) parts.push(c);
-  })();
-  await Promise.race([done, new Promise((_, rej) => setTimeout(() => rej(new Error('edge timeout')), 8000))]);
+  await new Promise((res, rej) => {
+    const t = setTimeout(() => rej(new Error('edge timeout')), 9000);
+    audioStream.on('data', (c) => parts.push(c));
+    audioStream.on('end', () => (clearTimeout(t), res()));
+    audioStream.on('close', () => (clearTimeout(t), res()));
+    audioStream.on('error', (e) => (clearTimeout(t), rej(e)));
+  });
   try { tts.close(); } catch { /* כבר נסגר */ }
-  const buf = Buffer.concat(parts);
-  if (buf.length < 500) throw new Error('edge empty');
-  return buf;
+  const mp3 = Buffer.concat(parts);
+  if (mp3.length < 500) throw new Error('edge empty');
+  if (ffmpegOk !== false) {
+    try {
+      const wav = await ffmpeg(['-hide_banner', '-loglevel', 'error', '-i', 'pipe:0', '-filter:a', `atempo=${Math.min(2, Math.max(0.5, rate || 1))}`, '-ar', '8000', '-ac', '1', '-sample_fmt', 's16', '-f', 'wav', 'pipe:1'], mp3);
+      ffmpegOk = true;
+      return { wav };
+    } catch {
+      ffmpegOk = false;
+    }
+  }
+  return { mp3 };
 }
 
 // ---------- מונה שימוש חודשי: מגן מפני חיוב. מעבר למכסה -> חוזרים לקול הרגיל של ימות ----------
@@ -138,7 +163,13 @@ export async function voiceFile(text, voice, rate, token) {
         if (v !== DEFAULT_VOICE && !/quota-guard/.test(e.message) && /400|404|not exist|not available/i.test(e.message)) wav = await synth(text, DEFAULT_VOICE, rate);
         else throw e;
       }
-      await upload(token, name, wav, isEdge(v));
+      // הקול החינמי מחזיר { wav } או { mp3 }; גוגל מחזיר wav ישר
+      let isMp3 = false;
+      if (wav && !Buffer.isBuffer(wav)) {
+        isMp3 = !wav.wav;
+        wav = wav.wav || wav.mp3;
+      }
+      await upload(token, name, wav, isMp3);
       const p = `/ai_tts/${name}`;
       cache.set(name, p);
       if (cache.size > 3000) cache.delete(cache.keys().next().value);
@@ -146,7 +177,13 @@ export async function voiceFile(text, voice, rate, token) {
     })().finally(() => pending.delete(name)));
   }
   try {
-    return await pending.get(name);
+    // לא מחכים יותר מ-2.5 שניות: אם הקול עוד לא מוכן, ההודעה הזו נשמעת בקול של ימות,
+    // והקובץ ממשיך להיווצר ברקע, כך שבפעם הבאה הוא כבר מוכן מיד
+    const job = pending.get(name);
+    if (!job) return cache.get(name) || null;
+    const r = await Promise.race([job, new Promise((res) => setTimeout(() => res(null), Number(process.env.VOICE_WAIT_MS || 2500)))]);
+    if (!r) job.catch(() => {});
+    return r;
   } catch (e) {
     console.warn('קול נכשל, חוזרים לקול של ימות:', e.message);
     return null;
@@ -157,6 +194,6 @@ export async function voiceFile(text, voice, rate, token) {
 const samples = new Map();
 export async function voiceSample(voice) {
   if (!VOICES.some((x) => x.id === voice) || voice === 'yemot' || !voiceAvailable(voice)) return null;
-  if (!samples.has(voice)) samples.set(voice, synth('שלום, ככה אני נשמע. במה אפשר לעזור?', voice, 1).catch(() => (samples.delete(voice), null)));
+  if (!samples.has(voice)) samples.set(voice, synth('שלום, ככה אני נשמע. במה אפשר לעזור?', voice, 1).then((x) => (Buffer.isBuffer(x) ? x : x.wav || x.mp3)).catch(() => (samples.delete(voice), null)));
   return samples.get(voice);
 }

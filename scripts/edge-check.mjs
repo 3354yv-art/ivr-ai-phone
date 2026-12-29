@@ -1,22 +1,12 @@
-// בדיקה קצרה שהקול החינמי עובד מהשרת, בכמה וריאציות
-import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
-async function tryOne(voice, rate, fmt) {
-  const t0 = Date.now();
+// בדיקה קצרה שהקול החינמי עובד מהשרת: סינתוז, האצה והמרה לקובץ טלפון
+import { synth, EDGE_VOICE } from '../src/voice.js';
+for (const rate of [1.15, 1]) {
+  const t = Date.now();
   try {
-    const tts = new MsEdgeTTS();
-    await tts.setMetadata(voice, fmt);
-    const { audioStream } = tts.toStream('שלום, יש לך שני מיילים חדשים', rate ? { rate } : undefined);
-    const parts = [];
-    await new Promise((res, rej) => { audioStream.on('data', (c) => parts.push(c)); audioStream.on('end', res); audioStream.on('close', res); audioStream.on('error', rej); setTimeout(() => rej(new Error('timeout')), 12000); });
-    const n = Buffer.concat(parts).length;
-    console.log(`EDGE ${voice} ${rate || '-'} ${fmt} bytes=${n} ms=${Date.now() - t0}`);
+    const r = await synth('שלום, יש לך שני מיילים חדשים. מייל ראשון מדוד כהן, בנושא פגישה מחר', EDGE_VOICE, rate);
+    console.log(`EDGE rate=${rate} ${r.wav ? `wav=${r.wav.length}` : `mp3=${r.mp3.length}`} ms=${Date.now() - t}`);
   } catch (e) {
-    console.log(`EDGE ${voice} ${rate || '-'} ${fmt} fail ${String(e.message).slice(0, 120)}`);
+    console.log(`EDGE rate=${rate} fail ${e.message}`);
   }
 }
-await tryOne('he-IL-AvriNeural', '', OUTPUT_FORMAT.AUDIO_24KHZ_96KBITRATE_MONO_MP3);
-await tryOne('he-IL-AvriNeural', 1.15, OUTPUT_FORMAT.AUDIO_24KHZ_96KBITRATE_MONO_MP3);
-await tryOne('he-IL-AvriNeural', '15%', OUTPUT_FORMAT.AUDIO_24KHZ_96KBITRATE_MONO_MP3);
-await tryOne('he-IL-AvriNeural', 'fast', OUTPUT_FORMAT.AUDIO_24KHZ_96KBITRATE_MONO_MP3);
-await tryOne('he-IL-AvriNeural', '+15%', OUTPUT_FORMAT.AUDIO_24KHZ_96KBITRATE_MONO_MP3);
 process.exit(0);
