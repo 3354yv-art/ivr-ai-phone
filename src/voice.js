@@ -37,8 +37,9 @@ export const EDGE_VOICE = 'edge:he-IL-AvriNeural';
 // רגיל = קצת מהר מהקצב הטבעי, כדי שהקו לא יישמע איטי
 export const RATES = { slow: 0.95, normal: 1.15, fast: 1.35 };
 export const googleVoiceOn = () => !!cfg.googleCloudKey && !cfg.mock;
-// הקול החינמי פעיל תמיד, אלא אם כובה (EDGE_TTS=0). אם הוא נכשל, חוזרים לבד לקול הרגיל של ימות
-export const edgeVoiceOn = () => !cfg.mock && process.env.EDGE_TTS !== '0';
+// הקול החינמי של מיקרוסופט כבוי כברירת מחדל: הם חוסמים שרתי ענן אחרי כמה בקשות, והקו היה נתקע.
+// אפשר להפעיל אותו עם EDGE_TTS=1. אם הוא נכשל, חוזרים לבד לקול הרגיל של ימות
+export const edgeVoiceOn = () => !cfg.mock && process.env.EDGE_TTS === '1';
 const isEdge = (v) => String(v || '').startsWith('edge:');
 export const voiceAvailable = (v) => v === 'yemot' || (isEdge(v) ? edgeVoiceOn() : googleVoiceOn());
 // הקול ברירת המחדל: גוגל אם יש מפתח, אחרת הקול החינמי, אחרת ימות
