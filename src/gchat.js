@@ -1,6 +1,7 @@
 // גוגל צ'אט בטלפון: רשימת שיחות, הקראת הודעות ושליחה. עובר דרך חשבון הגוגל המחובר של המתקשר
 // (הסקריפט שאישר), עם ממשק ה-Chat הרגיל של גוגל. עובד גם בחשבון ג'ימייל רגיל.
-import { api } from './gscript.js';
+import crypto from 'crypto';
+import { api, apiRaw } from './gscript.js';
 
 const CHAT = 'https://chat.googleapis.com/v1';
 const PEOPLE = 'https://people.googleapis.com/v1';
@@ -87,8 +88,11 @@ export async function messages(g, spaceId, n = 5) {
     list.map(async (m) => {
       const sid = m.sender?.name || '';
       const self = !!mine && sid === mine;
+      const audio = (m.attachment || []).filter((a) => /^audio\//.test(a.contentType || '') && a.attachmentDataRef?.resourceName).map((a) => ({ ref: a.attachmentDataRef.resourceName, type: a.contentType }));
       return {
-        text: String(m.text || m.formattedText || (m.attachment?.length ? 'שלח קובץ מצורף' : '')).trim(),
+        name: m.name || '',
+        audio,
+        text: String(m.text || m.formattedText || (audio.length ? 'הודעה קולית' : m.attachment?.length ? 'שלח קובץ מצורף' : '')).trim(),
         who: self ? 'אתה' : m.sender?.displayName || (sid ? await nameOf(g, sid) : '') || 'מישהו',
         self,
         t: m.createTime || '',
@@ -101,6 +105,29 @@ export async function send(g, spaceId, text) {
   const r = await api(g, 'post', `${CHAT}/${spaceId}/messages`, { text: String(text).slice(0, 4000) });
   if (!r || r.status >= 400) throw new Error(r?.status === 403 ? 'אין הרשאה לשלוח בשיחה הזו' : `השליחה נכשלה (${r?.status || ''})`);
   return true;
+}
+
+// הקלטה כקובץ מצורף רגיל בצ'אט (כמו שמצרפים קובץ שמע). זורק שגיאה אם הסקריפט הישן לא תומך בהעלאה
+export async function sendAudio(g, spaceId, audio, mime, filename, text = '') {
+  const boundary = `ivr${crypto.randomBytes(8).toString('hex')}`;
+  const body = Buffer.concat([
+    Buffer.from(`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ filename })}\r\n--${boundary}\r\nContent-Type: ${mime}\r\n\r\n`),
+    audio,
+    Buffer.from(`\r\n--${boundary}--`),
+  ]);
+  const up = await apiRaw(g, 'post', `https://chat.googleapis.com/upload/v1/${spaceId}/attachments:upload?uploadType=multipart`, { raw: body.toString('base64'), contentType: `multipart/related; boundary=${boundary}` });
+  const ref = up?.data?.attachmentDataRef;
+  if (!up || up.status >= 400 || !ref) throw new Error(`upload ${up?.status || ''}`);
+  const r = await api(g, 'post', `${CHAT}/${spaceId}/messages`, { text: String(text).slice(0, 4000), attachment: [{ attachmentDataRef: ref }] });
+  if (!r || r.status >= 400) throw new Error(`השליחה נכשלה (${r?.status || ''})`);
+  return true;
+}
+
+// מוריד קובץ מצורף (הודעה קולית שקיבלנו). מחזיר Buffer, או null
+export async function downloadMedia(g, ref) {
+  const r = await apiRaw(g, 'get', `${CHAT}/media/${ref}?alt=media`, { b64: true });
+  if (!r || r.status >= 400 || !r.b64) return null;
+  return Buffer.from(r.b64, 'base64');
 }
 
 // מסמן שהשיחה נקראה

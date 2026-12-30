@@ -151,10 +151,27 @@ async function upload(token, name, wav, mp3 = false) {
   if (!r.ok || j.responseStatus !== 'OK') throw new Error(`upload ${r.status} ${j.message || ''}`);
 }
 
-// מעלה הקלטה מוכנה (wav) לימות ומחזיר נתיב להשמעה
-export async function uploadAudio(token, name, wav) {
-  await upload(token, name, wav);
+// מעלה הקלטה מוכנה (wav, או mp3 שימות ממירה) לימות ומחזיר נתיב להשמעה
+export async function uploadAudio(token, name, wav, mp3 = false) {
+  await upload(token, name, wav, mp3);
   return `/ai_tts/${name}`;
+}
+
+// הקלטה מהטלפון -> mp3 קטן לשליחה בצ'אט. בלי ffmpeg מחזיר null (ואז שולחים את ה-wav כמו שהוא)
+export async function toMp3(wav) {
+  try {
+    return await ffmpeg(['-hide_banner', '-loglevel', 'error', '-i', 'pipe:0', '-ac', '1', '-ar', '16000', '-b:a', '32k', '-f', 'mp3', 'pipe:1'], wav);
+  } catch {
+    return null;
+  }
+}
+// כל קובץ שמע (mp3, m4a, ogg...) -> wav של טלפון להשמעה בימות. בלי ffmpeg מחזיר null
+export async function toPhoneWav(audio) {
+  try {
+    return await ffmpeg(['-hide_banner', '-loglevel', 'error', '-i', 'pipe:0', '-ac', '1', '-ar', '8000', '-acodec', 'pcm_s16le', '-f', 'wav', 'pipe:1'], audio);
+  } catch {
+    return null;
+  }
 }
 
 // מחזיר נתיב קובץ להשמעה בימות, או null אם אין קול של גוגל / נכשל (ואז מקריאים בקול הרגיל)

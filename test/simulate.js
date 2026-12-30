@@ -16,6 +16,7 @@ globalThis.__forum = { posted: [], chats: [] };
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (u, o = {}) => {
   const url = String(u);
+  if (url.startsWith('https://www.call2all.co.il/ym/api/UploadFile')) { (globalThis.__ymUploads ||= []).push(String(o.body?.get?.('path') || '')); return new Response(JSON.stringify({ responseStatus: 'OK' }), { status: 200 }); }
   if (url === 'https://api.groq.com/openai/v1/models') return new Response('{}', { status: String(o.headers?.authorization).includes('gsk_good') ? 200 : 401 });
   if (!url.startsWith('https://mitmachim.top')) return realFetch(u, o);
   const p = url.slice('https://mitmachim.top'.length);
@@ -278,12 +279,18 @@ check('התאמה אישית: נשמר מהאיזור האישי ומ"תזכור
     if (u.endsWith('/people/me?personFields=names')) return { status: 200, data: { resourceName: 'people/111' } };
     if (u.includes('/people/222')) return { status: 200, data: { names: [{ displayName: 'שמעון לוי' }] } };
     if (u.includes('chat.googleapis.com')) {
+      if (u.includes('attachments:upload')) {
+        if (globalThis.__noRawUpload || !args.raw) return { status: 400, data: { error: 'no body' } };
+        (globalThis.__chatUploads ||= []).push(Buffer.from(args.raw, 'base64').toString('utf8'));
+        return { status: 200, data: { attachmentDataRef: { resourceName: 'up1', attachmentUploadToken: 'tok1' } } };
+      }
+      if (u.includes('/media/') && args.b64) return { status: 200, size: 8, b64: Buffer.from('ID3-mock').toString('base64') };
       if (u.includes('spaces:findDirectMessage')) return { status: 200, data: { name: 'spaces/C' } };
       if (u.includes('/spaceReadState')) return { status: 200, data: { lastReadTime: '2020-01-01T00:00:00Z' } };
       if (u.includes('/spaces?')) return { status: 200, data: { spaces: [{ name: 'spaces/A', spaceType: 'DIRECT_MESSAGE', lastActiveTime: new Date().toISOString() }, { name: 'spaces/B', spaceType: 'SPACE', displayName: 'העבודה', lastActiveTime: '2021-01-01T00:00:00Z' }] } };
       if (u.includes('/members')) return { status: 200, data: { memberships: [{ member: { name: 'users/111' } }, { member: { name: 'users/222' } }] } };
-      if (u.includes('/messages') && args.method === 'post') { (globalThis.__chatSent ||= []).push(args.body.text); return { status: 200, data: {} }; }
-      if (u.includes('/messages')) return { status: 200, data: { messages: [{ text: 'מתי נפגשים', sender: { name: 'users/222' }, createTime: new Date().toISOString() }, { text: 'שלום שמעון', sender: { name: 'users/111' }, createTime: '2021-01-01T00:00:00Z' }] } };
+      if (u.includes('/messages') && args.method === 'post') { (globalThis.__chatSent ||= []).push(args.body.text); if (args.body.attachment) (globalThis.__chatAttach ||= []).push(args.body); return { status: 200, data: {} }; }
+      if (u.includes('/messages')) return { status: 200, data: { messages: [...(globalThis.__chatAudioIn ? [{ text: '', sender: { name: 'users/222' }, createTime: new Date().toISOString(), attachment: [{ contentType: 'audio/mpeg', contentName: 'voice.mp3', attachmentDataRef: { resourceName: 'media-ref-1' } }] }] : []), { text: 'מתי נפגשים', sender: { name: 'users/222' }, createTime: new Date().toISOString() }, { text: 'שלום שמעון', sender: { name: 'users/111' }, createTime: '2021-01-01T00:00:00Z' }] } };
     }
     if (u.includes('/tasks/v1/')) return { status: 200, data: args.method === 'get' ? { items: [{ id: 't1', title: 'לקנות חלב' }] } : {} };
     if (u.includes('gmail.googleapis.com') && u.includes('?maxResults')) return { status: 200, data: { messages: [{ id: 'g1' }] } };
@@ -308,9 +315,24 @@ check('התאמה אישית: נשמר מהאיזור האישי ומ"תזכור
   check('צ׳אט: מקריא רק את החדש, עם מי כתב ומתי', said(CH.transcript, 'שמעון לוי, עכשיו') && said(CH.transcript, 'מתי נפגשים') && !said(CH.transcript, 'שלום שמעון'));
   check('צ׳אט: תשובה מוכנה נשלחה, ואחרי זה "נשלח" בלי להקריא הכל מחדש', (globalThis.__chatSent || []).includes('תודה, קיבלתי') && said(CH.transcript, 'נשלח'));
   check('צ׳אט: מחכה לתשובה ועובר לשיחה הבאה', said(CH.transcript, 'מחכה לתשובה') && said(CH.transcript, 'בקבוצה העבודה') && CH.used === CH.total && ended(CH.transcript));
-  // הודעה קולית בצ'אט: נשמרת בשרת, ובצ'אט נשלחים התמלול וקישור לשמיעה
+  // הקלטה רגילה בצ'אט: קובץ שמע מצורף, עם התמלול
+  const CRN = await drive('callCrn', ['4', '7', 'הקלטה רגילה', '0', '0', '0']);
+  const att = (globalThis.__chatAttach || [])[0];
+  check('צ׳אט: הקלטה נשלחת כקובץ שמע רגיל עם התמלול', att?.attachment?.[0]?.attachmentDataRef?.resourceName === 'up1' && String(att.text).startsWith('🎤 הודעה קולית') && (globalThis.__chatUploads || [])[0]?.includes('RIFF-mock') && (globalThis.__chatUploads || [])[0]?.includes('multipart') === false && CRN.used === CRN.total && ended(CRN.transcript));
+  // הודעה קולית שהתקבלה בצ'אט מושמעת בטלפון
+  globalThis.__chatAudioIn = true;
+  const { cfg: cfgT } = await import('../src/config.js');
+  const oldTok = cfgT.yemotToken;
+  cfgT.yemotToken = '0771111111:pw';
+  const CAI = await drive('callCai', ['4', '0', '0', '0']);
+  cfgT.yemotToken = oldTok;
+  globalThis.__chatAudioIn = false;
+  check('צ׳אט: הודעה קולית שהתקבלה מושמעת בקו', said(CAI.transcript, 'ההודעה הקולית של שמעון לוי') && (globalThis.__ymUploads || []).some((x) => x.includes('ca_')) && CAI.used === CAI.total && ended(CAI.transcript));
+  // חיבור ישן שלא תומך בהעלאה: נשלח קישור לשמיעה במקום
+  globalThis.__noRawUpload = true;
   const CR = await drive('callCr', ['4', '7', 'הקלטה של בדיקה', '0', '0', '0']);
-  const vm = (globalThis.__chatSent || []).find((x) => String(x).startsWith('🎤 הודעה קולית'));
+  globalThis.__noRawUpload = false;
+  const vm = (globalThis.__chatSent || []).find((x) => String(x).startsWith('🎤 הודעה קולית') && String(x).includes('/a/'));
   const vid = String(vm || '').match(/\/a\/([\w-]{16})/)?.[1];
   const vpage = vid ? await fetch(`${root}/a/${vid}`) : null;
   const vwav = vid ? await fetch(`${root}/a/${vid}/audio.wav`).then((r) => r.text()) : '';

@@ -83,8 +83,10 @@ function run(action, a) {
     const u = String(a.url || '');
     if (!/^https:\\/\\/([a-z0-9-]+\\.)?googleapis\\.com\\//.test(u)) throw new Error('כתובת לא מותרת');
     const o = { method: String(a.method || 'get').toLowerCase(), headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true };
-    if (a.body !== undefined) { o.contentType = 'application/json'; o.payload = JSON.stringify(a.body); }
+    if (a.raw !== undefined) { o.contentType = String(a.contentType || 'application/octet-stream'); o.payload = Utilities.base64Decode(String(a.raw)); }
+    else if (a.body !== undefined) { o.contentType = 'application/json'; o.payload = JSON.stringify(a.body); }
     const r = globalThis['Url' + 'Fe' + 'tch' + 'App']['fe' + 'tch'](u, o);
+    if (a.b64) { const by = r.getContent(); return { status: r.getResponseCode(), size: by.length, b64: by.length <= 1500000 ? Utilities.base64Encode(by) : '' }; }
     const t = r.getContentText();
     let j; try { j = JSON.parse(t); } catch (e) { j = t.slice(0, 8000); }
     return { status: r.getResponseCode(), data: j };
@@ -96,6 +98,8 @@ function run(action, a) {
 
 // כל ממשק של גוגל בחשבון המחובר (אנשי קשר, משימות, מצגות, טפסים, יוטיוב ועוד), לפי ההרשאות שאושרו
 export const api = (g, method, url, body) => call(g.url, g.secret, 'api', { method, url, body });
+// בקשה עם תוכן בינארי (העלאת קובץ), או הורדה שחוזרת כ-base64 (b64: true)
+export const apiRaw = (g, method, url, opts = {}) => call(g.url, g.secret, 'api', { method, url, ...opts });
 
 export const newSecret = () => crypto.randomBytes(18).toString('base64url');
 
@@ -253,8 +257,10 @@ function run(action, a) {
     const u = String(a.url || '');
     if (!/^https:\\/\\/([a-z0-9-]+\\.)?googleapis\\.com\\//.test(u)) throw new Error('כתובת לא מותרת');
     const o = { method: String(a.method || 'get').toLowerCase(), headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true };
-    if (a.body !== undefined) { o.contentType = 'application/json'; o.payload = JSON.stringify(a.body); }
+    if (a.raw !== undefined) { o.contentType = String(a.contentType || 'application/octet-stream'); o.payload = Utilities.base64Decode(String(a.raw)); }
+    else if (a.body !== undefined) { o.contentType = 'application/json'; o.payload = JSON.stringify(a.body); }
     const r = globalThis['Url' + 'Fe' + 'tch' + 'App']['fe' + 'tch'](u, o);
+    if (a.b64) { const by = r.getContent(); return { status: r.getResponseCode(), size: by.length, b64: by.length <= 1500000 ? Utilities.base64Encode(by) : '' }; }
     const t = r.getContentText();
     let j; try { j = JSON.parse(t); } catch (e) { j = t.slice(0, 8000); }
     return { status: r.getResponseCode(), data: j };

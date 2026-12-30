@@ -1,5 +1,6 @@
 import express from 'express';
 import fs from 'fs';
+import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import { YemotRouter, CallError } from 'yemot-router2';
 import { cfg, adminKeyOk } from './config.js';
@@ -24,7 +25,7 @@ import { tokens as yemotTokens, uploadText, getText } from './yemot.js';
 import { addKeyRoutes } from './keyspage.js';
 import { EMOJI_MENU, emojify, spokenEmoji } from './emoji.js';
 import { saveVoice, voiceUrl, voiceIdsIn, loadVoice, addVoiceRoutes } from './voicemsg.js';
-import { voiceFile, uploadAudio, googleVoiceOn, DEFAULT_VOICE, RATES, VOICES, VOICE_CATS, voicesIn, catOf, voiceAvailable, defaultVoice, edgeVoiceOn } from './voice.js';
+import { voiceFile, uploadAudio, toMp3, toPhoneWav, googleVoiceOn, DEFAULT_VOICE, RATES, VOICES, VOICE_CATS, voicesIn, catOf, voiceAvailable, defaultVoice, edgeVoiceOn } from './voice.js';
 import { getSetting, setSetting as setLineSetting, addRule, listRules, removeRule } from './rules.js';
 import { addMyRoutes } from './my.js';
 import { addHomeRoutes } from './home.js';
@@ -2098,14 +2099,26 @@ async function chatSpace(call, g, sp, { intro = false } = {}) {
   const playVoices = async (ms) => {
     const token = tokenFor(call);
     if (!token) return;
+    const play = async (who, job) => {
+      try {
+        const p = await waitFor(call, job);
+        if (p) await call.read([T(`ההודעה הקולית של ${who}`), { type: 'file', data: p }], 'tap', { max_digits: 1, min_digits: 1, sec_wait: 1, allow_empty: true, empty_val: 'None', digits_allowed: [] });
+      } catch (e) {
+        if (isControl(e)) throw e;
+        console.warn('השמעת הודעה קולית נכשלה:', e.message);
+      }
+    };
     for (const m of ms.filter((x) => !x.self)) {
-      for (const id of voiceIdsIn(m.text).slice(0, 3)) {
-        try {
-          const p = await waitFor(call, uploadAudio(token, `vm_${id}`, loadVoice(id)));
-          await call.read([T(`ההודעה הקולית של ${m.who}`), { type: 'file', data: p }], 'tap', { max_digits: 1, min_digits: 1, sec_wait: 1, allow_empty: true, empty_val: 'None', digits_allowed: [] });
-        } catch (e) {
-          if (isControl(e)) throw e;
-        }
+      for (const id of voiceIdsIn(m.text).slice(0, 3)) await play(m.who, uploadAudio(token, `vm_${id}`, loadVoice(id)));
+      // קובץ שמע שצורף בצ'אט: מורידים, ממירים לטלפון ומשמיעים
+      for (const a of (m.audio || []).slice(0, 3)) {
+        await play(m.who, (async () => {
+          const raw = await gchat.downloadMedia(g, a.ref);
+          if (!raw) return null;
+          const name = `ca_${crypto.createHash('sha1').update(a.ref).digest('hex').slice(0, 16)}`;
+          const wav = await toPhoneWav(raw);
+          return wav ? uploadAudio(token, name, wav) : uploadAudio(token, name, raw, true);
+        })());
       }
     }
   };
@@ -2187,8 +2200,21 @@ async function chatSpace(call, g, sp, { intro = false } = {}) {
       const r = await recordWav(call, 'הקליטו אחרי הצליל, וסולמית בסוף', 180, true);
       if (!r?.wav) prefix = 'לא נשלח. ';
       else {
-        const id = saveVoice(r.wav);
-        await sendText(`🎤 הודעה קולית${r.text ? `: ${r.text}` : ''}\nלשמיעה: ${voiceUrl(id, call.req)}`);
+        const caption = `🎤 הודעה קולית${r.text ? `: ${r.text}` : ''}`;
+        // קודם כקובץ שמע רגיל בצ'אט. אם החיבור הישן לא תומך בזה, שולחים קישור לשמיעה
+        let native = false;
+        try {
+          await waitFor(call, (async () => {
+            const mp3 = await toMp3(r.wav);
+            await gchat.sendAudio(g, sp.id, mp3 || r.wav, mp3 ? 'audio/mpeg' : 'audio/wav', mp3 ? 'הודעה קולית.mp3' : 'הודעה קולית.wav', caption);
+          })());
+          native = true;
+          prefix = 'נשלח. ';
+        } catch (e) {
+          if (isControl(e)) throw e;
+          console.warn('הקלטה בצ׳אט כקובץ נכשלה, שולחים קישור:', e.message);
+        }
+        if (!native) await sendText(`${caption}\nלשמיעה: ${voiceUrl(saveVoice(r.wav), call.req)}`);
       }
     }
     if (c === '8') {
