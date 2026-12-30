@@ -87,22 +87,25 @@ async function edgeSynth(text, voice, rate) {
 }
 
 // ---------- מונה שימוש חודשי: מגן מפני חיוב. מעבר למכסה -> חוזרים לקול הרגיל של ימות ----------
-// המכסה החינמית של גוגל: WaveNet ו-Standard 4 מיליון תווים בחודש, Chirp3 HD מיליון. כאן נעצרים הרבה לפניה.
-// קול מסוג אחר (Studio, Neural2 וכו') חסום לגמרי כי הוא יקר.
+// המכסה החינמית של גוגל: WaveNet ו-Standard יחד (אותו פריט חיוב) 4 מיליון תווים בחודש, Chirp3 HD מיליון.
+// כאן נעצרים הרבה לפניה. קול מסוג אחר (Studio, Neural2 וכו') חסום לגמרי כי הוא יקר.
 const LIMITS = {
-  wavenet: Number(process.env.TTS_LIMIT_WAVENET || 3_000_000),
-  standard: Number(process.env.TTS_LIMIT_STANDARD || 3_000_000),
+  basic: Number(process.env.TTS_LIMIT_BASIC || 3_000_000),
   chirp: Number(process.env.TTS_LIMIT_CHIRP || 800_000),
 };
-export const tierOf = (v) => (/Chirp3-HD/i.test(v) ? 'chirp' : /Wavenet/i.test(v) ? 'wavenet' : /Standard/i.test(v) ? 'standard' : 'blocked');
+export const tierOf = (v) => (/Chirp3-HD/i.test(v) ? 'chirp' : /Wavenet|Standard/i.test(v) ? 'basic' : 'blocked');
 const usageFile = () => path.join(cfg.dataDir, 'tts-usage.json');
 const monthKey = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jerusalem' }).slice(0, 7);
 function readUsage() {
   try {
     const u = JSON.parse(fs.readFileSync(usageFile(), 'utf8'));
-    if (u.month === monthKey()) return u;
+    if (u.month === monthKey()) {
+      // קובץ ישן ספר WaveNet ו-Standard בנפרד: מחברים, כי גוגל סופרת אותם יחד
+      if (u.basic === undefined) u.basic = (u.wavenet || 0) + (u.standard || 0);
+      return u;
+    }
   } catch { /* חדש */ }
-  return { month: monthKey(), wavenet: 0, standard: 0, chirp: 0 };
+  return { month: monthKey(), basic: 0, chirp: 0 };
 }
 // מוסיף למונה ומחזיר false אם זה חורג מהמכסה (ואז לא שולחים לגוגל)
 export function chargeTts(voice, chars) {

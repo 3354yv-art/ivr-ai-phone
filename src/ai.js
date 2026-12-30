@@ -157,12 +157,12 @@ export async function chat(history, userText, persona = '', withActions = false,
   }
   const messages = [
     { role: 'system', content: sys(persona) + nowLine() + (withActions ? ACTIONS + (alwaysSearch ? ALWAYS : '') : '') },
-    ...history.slice(-10).map((m) => ({ role: m.role === 'model' ? 'assistant' : 'user', content: m.text })),
+    ...history.slice(-20).map((m) => ({ role: m.role === 'model' ? 'assistant' : 'user', content: m.text })),
     { role: 'user', content: userText },
   ];
-  // שאלות ארוכות או מורכבות: מאפשרים למודל לחשוב קצת יותר לפני שהוא עונה
-  const effort = String(userText).length > 35 || /למה|איך|תסביר|תשווה|מה ההבדל|כמה/.test(userText) ? 'medium' : 'low';
-  const out = (await complete(messages, 400, effort)) || 'לא הצלחתי לענות על זה';
+  // שאלות ארוכות או מורכבות, ובקשות לעוזר שמבצע פעולות: המודל חושב יותר לפני שהוא עונה. רק שיחת חולין קצרה עונה מיד
+  const effort = String(userText).length > 35 || /למה|איך|תסביר|תשווה|מה ההבדל|כמה|תענה|תשלח|תכתוב|תסכם/.test(userText) || (withActions && String(userText).length > 15) ? 'medium' : 'low';
+  const out = (await complete(messages, 600, effort)) || 'לא הצלחתי לענות על זה';
   if (!withActions) return out;
   const m = String(out).match(/@@\s*(\{[\s\S]*\})/);
   if (m) {

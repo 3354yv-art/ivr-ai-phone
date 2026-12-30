@@ -438,7 +438,7 @@ async function chatMode(call, opts = {}) {
       await speak(call, 'חוזרים לתפריט');
       return;
     }
-    const r = opts.plain ? { text: await waitFor(call, ai.chat(history, q, persona(), false, false)) } : await waitFor(call, ai.chat(history, q, persona(), true, always));
+    const r = opts.plain ? { text: await waitFor(call, ai.chat(history, q, persona(), false, false)) } : await waitFor(call, ai.chat(history, q, [persona(), liveContext(call)].filter(Boolean).join('. '), true, always));
     let privateAnswer = false;
     history.push({ role: 'user', text: q });
     let answer = '';
@@ -2225,6 +2225,20 @@ async function webMode(call) {
     else if (c === '4') await shortcutsMode(call);
     else return;
   }
+}
+
+// מה העוזר יודע עכשיו על המצב של המתקשר, כדי להבין בקשות כמו "תענה לדוד" או "מה חדש?" בלי לשאול שוב
+function liveContext(call) {
+  if (!call.phone) return '';
+  const parts = [];
+  const nm = users.getSettings(call.phone).name;
+  if (nm) parts.push(`שם המתקשר: ${nm}`);
+  const un = (gscript.snapshotOf(users.normPhone(call.phone))?.unread || []).slice(0, 6);
+  if (un.length) parts.push(`מיילים שלא נקראו עכשיו (לפי הסדר, כדי שאפשר יהיה לבחור מספר): ${un.map((m, i) => `${i + 1}) מ${m.from || m.fromAddr || 'לא ידוע'}: ${String(m.subject || '').slice(0, 60)}`).join('; ')}`);
+  else if (users.getGScript(call.phone)) parts.push('אין כרגע מיילים שלא נקראו');
+  if (call.chatList?.length) parts.push(`שיחות בצ'אט (לפי הסדר): ${call.chatList.map((x, i) => `${i + 1}) ${x.name}${x.unread ? ' (חדש)' : ''}`).join('; ')}`);
+  parts.push('אתה בקו טלפון: עונים קצר וברור, בלי רשימות ארוכות, ומציעים את הצעד הבא בכמה מילים');
+  return parts.join('. ');
 }
 
 // מה חדש אצל המתקשר, לברכה: מיילים שלא נקראו (מהסנכרון) והודעות חדשות בצ'אט

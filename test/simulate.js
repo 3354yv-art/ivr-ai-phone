@@ -490,10 +490,11 @@ check('קובץ המשתמשים נשמר בהרשאות 600', (fs.statSync(file
 // הגנת חיוב: מונה חודשי לקול גוגל
 {
   const v = await import('../src/voice.js');
-  check('מונה קול: סוגי קולות', v.tierOf('he-IL-Wavenet-D') === 'wavenet' && v.tierOf('he-IL-Chirp3-HD-Puck') === 'chirp' && v.tierOf('he-IL-Standard-D') === 'standard' && v.tierOf('he-IL-Studio-B') === 'blocked');
+  check('מונה קול: סוגי קולות (WaveNet ו-Standard באותה מכסה)', v.tierOf('he-IL-Wavenet-D') === 'basic' && v.tierOf('he-IL-Chirp3-HD-Puck') === 'chirp' && v.tierOf('he-IL-Standard-D') === 'basic' && v.tierOf('he-IL-Studio-B') === 'blocked');
   check('מונה קול: קול יקר נחסם', v.chargeTts('he-IL-Studio-B', 10) === false);
-  const before = v.ttsUsage().wavenet;
-  check('מונה קול: קול רגיל נספר', v.chargeTts('he-IL-Wavenet-D', 100) === true && v.ttsUsage().wavenet === before + 100);
+  const before = v.ttsUsage().basic;
+  check('מונה קול: קול רגיל נספר, וגם Standard נספר באותה מכסה', v.chargeTts('he-IL-Wavenet-D', 100) === true && v.chargeTts('he-IL-Standard-D', 50) === true && v.ttsUsage().basic === before + 150);
+  check('מונה קול: יחד לא עוברים 3 מיליון', v.chargeTts('he-IL-Standard-D', 2_000_000) === true && v.chargeTts('he-IL-Wavenet-D', 1_500_000) === false);
   check('מונה קול: חריגה מהמכסה נעצרת', v.chargeTts('he-IL-Wavenet-D', 5_000_000) === false);
 }
 
