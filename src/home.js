@@ -30,8 +30,9 @@ export function addHomeRoutes(app) {
     res.set({ 'cache-control': 'no-store', 'x-frame-options': 'DENY' }).send(page('העוזר החכם בטלפון', `<h1 style="margin-top:0">העוזר החכם בטלפון</h1>${ok}${e ? `<p class="err">${e}</p>` : ''}
 <form method="post" action="/login"><input name="id" placeholder="שם משתמש או מספר טלפון" autocomplete="username" required>
 <input name="pw" type="password" placeholder="סיסמה" autocomplete="current-password" required><button>כניסה</button></form>
-<p class="note">אין עדיין סיסמה? אפשר להיכנס עם מספר הטלפון וקוד שהקו מקריא: מתקשרים לקו, מקישים 4 ואז 7.</p>
-<div class="links"><a href="/register">הרשמה</a><a href="/donate">הוספת מפתח Groq</a></div>`));
+<p class="note">אין עדיין סיסמה? אפשר להיכנס עם מספר הטלפון וקוד שהקו מקריא: מתקשרים לקו, מקישים 6 ואז 7.</p>
+<a href="/google" style="display:block;text-align:center;margin-top:16px;font-size:18px">חיבור חשבון גוגל לקו</a>
+<div class="links"><a href="/register">הרשמה</a></div>`));
   });
 
   app.post('/login', (req, res) => {

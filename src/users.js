@@ -113,6 +113,14 @@ export function linkGsPull(phone, code, token, email) {
   const k = normPhone(phone);
   const f = linkFails.get(k) || { n: 0, t: Date.now() };
   if (Date.now() - f.t > 3600000) (f.n = 0), (f.t = Date.now());
+  // חיבור מהאתר: הקוד הזמני של הדף. החיבור נשמר כ"ממתין" עד שבעל המספר מאשר בשיחה הבאה
+  const web = k && db[k]?.gsWeb;
+  if (k && f.n < 6 && web && Date.now() - web.t < 30 * 60_000 && web.code === String(code)) {
+    db[k] = { ...db[k], gsPending: { secret: enc(token), email: String(email || ''), t: Date.now() } };
+    delete db[k].gsWeb;
+    save();
+    return k;
+  }
   const want = k ? fixedCode(k) || db[k]?.gsCode : '';
   if (!k || f.n >= 6 || !want || want !== String(code)) {
     f.n++;
@@ -123,6 +131,56 @@ export function linkGsPull(phone, code, token, email) {
   delete db[k].gsCode;
   save();
   return k;
+}
+// קוד זמני לדף החיבור באתר (30 דקות)
+export function webLinkCode(phone) {
+  const k = normPhone(phone);
+  if (k.length < 9) return '';
+  const code = String(crypto.randomInt(10_000_000, 100_000_000));
+  db[k] = { ...(db[k] || {}), gsWeb: { code, t: Date.now() } };
+  save();
+  return code;
+}
+const PEND_MS = 7 * 86400_000;
+// חיבור שממתין לאישור בטלפון: מחזיר את המספר, או ריק (גם אם פג תוקפו אחרי שבוע)
+export function pendingBySecret(secret) {
+  for (const k of Object.keys(db)) {
+    const p = db[k]?.gsPending;
+    if (!p) continue;
+    try {
+      if (dec(p.secret) !== secret) continue;
+    } catch {
+      continue;
+    }
+    if (Date.now() - p.t > PEND_MS) {
+      delete db[k].gsPending;
+      save();
+      return '';
+    }
+    return k;
+  }
+  return '';
+}
+export function getPendingGs(phone) {
+  const p = getUser(phone)?.gsPending;
+  return p && Date.now() - p.t <= PEND_MS ? { email: p.email || '' } : null;
+}
+export function confirmPendingGs(phone) {
+  const k = normPhone(phone);
+  const p = db[k]?.gsPending;
+  if (!p) return false;
+  db[k].gs = { secret: p.secret, url: enc(`pull:${k}`), email: p.email || '', t: Date.now() };
+  delete db[k].gsPending;
+  delete db[k].gsCode;
+  save();
+  return true;
+}
+export function rejectPendingGs(phone) {
+  const k = normPhone(phone);
+  if (db[k]?.gsPending) {
+    delete db[k].gsPending;
+    save();
+  }
 }
 export function removeGScript(phone) {
   const k = normPhone(phone);

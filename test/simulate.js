@@ -205,7 +205,7 @@ check('התאמה אישית: נשמר מהאיזור האישי ומ"תזכור
   const ad = await import('../src/admin.js');
   const P = (u, o) => fetch(`${root}${u}`, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(o) });
   const home = await (await fetch(`${root}/`)).text();
-  check('דף ראשי: טופס כניסה אחד עם הרשמה ומפתח', home.includes('action="/login"') && home.includes('/register') && home.includes('/donate'));
+  check('דף ראשי: טופס כניסה אחד עם הרשמה וחיבור גוגל', home.includes('action="/login"') && home.includes('/register') && home.includes('/google'));
   const code = us.createWebCode('0533333333');
   const reg = await P('/register', { phone: '0533333333', code, user: 'משה כהן', pw: 'moshe123', pw2: 'moshe123' });
   check('הרשמה: עם קוד מהקו, שם משתמש וסיסמה', (reg.headers.get('location') || '').includes('ok=1') && us.findPhoneByUsername('משה כהן') === '533333333');
@@ -427,6 +427,30 @@ check('התאמה אישית: נשמר מהאיזור האישי ומ"תזכור
   rules.setSetting('owner', '');
   const NO = await drive('callNo', ['6', '8', '0', '0', '0']);
   check('חיבור מספר מהטלפון: מוסתר ממי שאינו בעל הקו', !said(NO.transcript, 'לחיבור מספר ימות נוסף'));
+}
+
+// ---- דף חיבור חשבון גוגל באתר: מספר טלפון, אישור בגוגל, ואישור אחד בשיחה הבאה ----
+{
+  const { cfg: c3 } = await import('../src/config.js');
+  const oldWeb = c3.gsWebApp;
+  c3.gsWebApp = 'https://script.google.com/macros/s/TEST_web/exec';
+  const g0 = await fetch(`${root}/google`);
+  const bad = await fetch(`${root}/google`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ phone: '12' }) });
+  const p1 = await fetch(`${root}/google`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ phone: '050-7654321' }) });
+  const ph = await p1.text();
+  const lk = ph.match(/href="(https:\/\/script\.google\.com[^"]+)"/)?.[1]?.replace(/&amp;/g, '&') || '';
+  const u = new URL(lk || 'https://x/');
+  check('דף חיבור גוגל: נפתח, דוחה מספר לא תקין, ונותן קישור לאישור בגוגל', g0.status === 200 && (await g0.text()).includes('מספר הטלפון') && bad.status === 400 && u.searchParams.get('phone') === '507654321' && /^\d{8}$/.test(u.searchParams.get('code') || ''));
+  const wrong = await fetch(`${root}/gs-link`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ phone: '507654321', code: '11111111', email: 'x@gmail.com' }) }).then((r) => r.json());
+  const ln = await fetch(`${root}/gs-link`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ phone: '507654321', code: u.searchParams.get('code'), email: 'web@gmail.com' }) }).then((r) => r.json());
+  const poll = await fetch(`${root}/gs-poll`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: ln.token }) }).then((r) => r.json());
+  check('דף חיבור גוגל: קוד שגוי נדחה, והחיבור ממתין בלי להתנתק', !!wrong.error && !!ln.token && !poll.error && !users2.getGScript('0507654321'));
+  const W = await drive('callWeb', ['1', '0'], '0507654321');
+  check('דף חיבור גוגל: בשיחה הבאה מאשרים בהקשה 1 והחשבון מחובר', said(W.transcript, 'חובר מהאתר') && users2.getGScript('0507654321')?.email === 'web@gmail.com' && W.used === W.total && ended(W.transcript));
+  const W2 = await drive('callWeb2', ['0'], '0507654321');
+  check('דף חיבור גוגל: אחרי האישור לא שואלים שוב', !said(W2.transcript, 'חובר מהאתר'));
+  users2.removeGScript('0507654321');
+  c3.gsWebApp = oldWeb;
 }
 
 // ---- מפתח ניהול שני: נשמרת רק טביעת האצבע ----

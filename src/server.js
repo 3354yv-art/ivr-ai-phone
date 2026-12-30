@@ -2285,7 +2285,8 @@ async function personalMode(call) {
     if (c === '1') {
       await historyMode(call);
     } else if (c === '2') {
-      const w = await ask(call, 'לחיבור חשבון גוגל, מייל צ׳אט יומן ודרייב, בקישור שנשלח למייל, הקישו 1. לחיבור ג׳ימייל בסיסמת אפליקציה, 3. לחיבור החשבון במתמחים טופ, 2. לחזרה, 0', [0, 1, 2, 3], { sec_wait: 7, allow_empty: true, empty_val: '0' });
+      const w = await ask(call, 'חיבור גוגל בקישור למייל 1, כתובת הדף לחיבור מהמחשב 4, ג׳ימייל בסיסמת אפליקציה 3, מתמחים טופ 2, חזרה 0', [0, 1, 2, 3, 4], { sec_wait: 7, allow_empty: true, empty_val: '0' });
+      if (w === '4') await speak(call, `נכנסים במחשב לכתובת ${spokenSite('google')}, באנגלית. מכניסים את מספר הטלפון, ומחברים את חשבון הגוגל`);
       if (w === '1') await connectGoogleFlow(call);
       else if (w === '3') await registerFlow(call);
       else if (w === '2') await forumConnect(call, 'mitmachim.top');
@@ -2601,6 +2602,18 @@ async function handlerInner(call) {
     return call.id_list_message([T(`המספר שלך נחסם ${howLong}. ${bi.reason ? `הסיבה: ${bi.reason}.` : ''} להתראות`), { type: 'go_to_folder', data: 'hangup' }]);
   }
   console.log('שיחה נכנסת מ', call.phone || 'מספר חסוי');
+  // חשבון גוגל שחובר מהאתר: בעל המספר מאשר פעם אחת, בהקשה, שזה באמת הוא
+  if (users.getPendingGs(call.phone)) {
+    const c = await ask(call, 'חובר מהאתר חשבון גוגל למספר הזה. אם זה אתה, הקש 1. אם לא, הקש 2', [1, 2], { sec_wait: 10, allow_empty: true, empty_val: '0' });
+    if (c === '1') {
+      users.confirmPendingGs(call.phone);
+      gscript.touch(users.normPhone(call.phone));
+      await speak(call, 'מחובר');
+    } else if (c === '2') {
+      users.rejectPendingGs(call.phone);
+      await speak(call, 'בוטל');
+    }
+  }
   if (users.getGScript(call.phone)) gscript.touch(users.normPhone(call.phone));
   logAnswer(call.phone, 'שיחה התחילה', '', true);
   // ברכה קצרה שאפשר לקטוע בהקשה. נכנסים לשיחה עם העוזר רק בהקשה על 1
@@ -2804,6 +2817,7 @@ function addWebRoutes(app) {
   app.post('/gs-poll', express.json({ limit: '2mb' }), async (req, res) => {
     const token = String(req.body?.token || '');
     const k = token ? users.phoneByGsSecret(token) : '';
+    if (!k && token && users.pendingBySecret(token)) return res.json({ jobs: [] }); // ממתין לאישור בטלפון
     if (!k) return res.json({ error: 'unlinked' });
     res.json(await gscript.poll(k, req.body));
   });
@@ -2814,6 +2828,29 @@ function addWebRoutes(app) {
   app.use((_req, res, next) => {
     res.set({ 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' });
     next();
+  });
+  // דף חיבור חשבון גוגל: מספר טלפון, לחיצה, אישור בגוגל. בשיחה הבאה מאשרים בהקשה שזה אתם
+  const googleTries = new Map();
+  app.get('/google', (req, res) => {
+    res.set({ 'cache-control': 'no-store', 'x-frame-options': 'DENY' }).send(page('חיבור חשבון גוגל לקו', `<p>מכניסים את מספר הטלפון שממנו מתקשרים לקו, ומחברים את חשבון הגוגל. ככה הקו יקריא לכם את המיילים והצ׳אט.</p>
+<form method="post" action="/google" style="margin-top:14px"><input name="phone" type="tel" inputmode="tel" placeholder="מספר הטלפון, למשל 0501234567" required style="width:100%;box-sizing:border-box;padding:12px;font-size:18px;border:1px solid #ccc;border-radius:8px;direction:ltr;text-align:center">
+<button class="btn" style="border:0;cursor:pointer;width:100%">המשך</button></form>`));
+  });
+  app.post('/google', express.urlencoded({ extended: false, limit: '4kb' }), (req, res) => {
+    const ip = req.ip || '';
+    const tries = (googleTries.get(ip) || []).filter((t) => Date.now() - t < 3600_000);
+    if (tries.length >= 15) return res.status(429).send(page('רגע', '<p>יותר מדי ניסיונות. נסו שוב בעוד שעה.</p>'));
+    googleTries.set(ip, [...tries, Date.now()]);
+    const raw = String(req.body?.phone || '').replace(/[\s-]/g, '');
+    if (!/^(\+?972|0)?5\d{8}$|^0[2-9]\d{7,8}$|^07\d{8}$/.test(raw)) return res.status(400).send(page('המספר לא תקין', '<p>צריך מספר טלפון ישראלי, למשל 0501234567.</p><a class="btn" href="/google">חזרה</a>'));
+    if (!cfg.gsWebApp) return res.status(503).send(page('עוד לא מוכן', '<p>החיבור לגוגל עוד לא הוגדר בקו.</p>'));
+    const k = users.normPhone(raw);
+    const code = users.webLinkCode(k);
+    const link = `${cfg.gsWebApp}?phone=${encodeURIComponent(k)}&code=${encodeURIComponent(code)}`;
+    res.set({ 'cache-control': 'no-store', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer' }).send(page('כמעט סיימנו', `<p>לוחצים על הכפתור, בוחרים את חשבון הגוגל ומאשרים.</p>
+<a class="btn" href="${esc(link)}" rel="noreferrer">חבר את חשבון הגוגל</a>
+<p style="font-size:15px;color:#555;margin-top:18px">אם גוגל כותבת <b>"Google לא אימתה את האפליקציה"</b>: לוחצים <b>"מתקדם"</b>, אחר כך <b>"מעבר אל..."</b>, ובסוף <b>"אישור"</b>.</p>
+<p style="font-size:15px;color:#555">בפעם הבאה שתתקשרו לקו מהמספר <span dir="ltr">${esc(raw)}</span>, הקו ישאל פעם אחת אם זה אתם. מקישים 1, וזהו. ככה אף אחד אחר לא יכול לחבר חשבון למספר שלכם.</p>`));
   });
   app.get('/connect', (req, res) => {
     const r = users.consumeLoginToken(String(req.query.t || ''));
