@@ -151,6 +151,12 @@ async function upload(token, name, wav, mp3 = false) {
   if (!r.ok || j.responseStatus !== 'OK') throw new Error(`upload ${r.status} ${j.message || ''}`);
 }
 
+// מעלה הקלטה מוכנה (wav) לימות ומחזיר נתיב להשמעה
+export async function uploadAudio(token, name, wav) {
+  await upload(token, name, wav);
+  return `/ai_tts/${name}`;
+}
+
 // מחזיר נתיב קובץ להשמעה בימות, או null אם אין קול של גוגל / נכשל (ואז מקריאים בקול הרגיל)
 export async function voiceFile(text, voice, rate, token) {
   if (!token || !voice || voice === 'yemot' || !text || !voiceAvailable(voice)) return null;

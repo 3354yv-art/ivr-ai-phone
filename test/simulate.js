@@ -308,6 +308,25 @@ check('התאמה אישית: נשמר מהאיזור האישי ומ"תזכור
   check('צ׳אט: מקריא רק את החדש, עם מי כתב ומתי', said(CH.transcript, 'שמעון לוי, עכשיו') && said(CH.transcript, 'מתי נפגשים') && !said(CH.transcript, 'שלום שמעון'));
   check('צ׳אט: תשובה מוכנה נשלחה, ואחרי זה "נשלח" בלי להקריא הכל מחדש', (globalThis.__chatSent || []).includes('תודה, קיבלתי') && said(CH.transcript, 'נשלח'));
   check('צ׳אט: מחכה לתשובה ועובר לשיחה הבאה', said(CH.transcript, 'מחכה לתשובה') && said(CH.transcript, 'בקבוצה העבודה') && CH.used === CH.total && ended(CH.transcript));
+  // הודעה קולית בצ'אט: נשמרת בשרת, ובצ'אט נשלחים התמלול וקישור לשמיעה
+  const CR = await drive('callCr', ['4', '7', 'הקלטה של בדיקה', '0', '0', '0']);
+  const vm = (globalThis.__chatSent || []).find((x) => String(x).startsWith('🎤 הודעה קולית'));
+  const vid = String(vm || '').match(/\/a\/([\w-]{16})/)?.[1];
+  const vpage = vid ? await fetch(`${root}/a/${vid}`) : null;
+  const vwav = vid ? await fetch(`${root}/a/${vid}/audio.wav`).then((r) => r.text()) : '';
+  check('צ׳אט: הודעה קולית נשלחת עם קישור לשמיעה, והקישור מנגן את ההקלטה', !!vid && vpage?.status === 200 && (await vpage.text()).includes('<audio') && vwav === 'RIFF-mock' && CR.used === CR.total && ended(CR.transcript));
+  check('הודעה קולית: קישור לא קיים לא נפתח', (await fetch(`${root}/a/AAAAAAAAAAAAAAAA`)).status === 404 && (await fetch(`${root}/a/..%2F..%2Fusers/audio.wav`)).status === 404);
+  // סמלונים: מתפריט בהקשה, בפקודה קולית, ובתוך הודעה מוכתבת
+  const CE = await drive('callCe', ['4', '8', '2', '0', '0', '0']);
+  const CE2 = await drive('callCe2', ['4', '9', 'תשלח לו אימוג׳י לייק', '1', '0', '0', '0']);
+  const CD = await drive('callCd', ['4', '1', 'אני מגיע', '3', '6', '1', '0', '0', '0']);
+  const sent = globalThis.__chatSent || [];
+  check('צ׳אט: סמלונים בהקשה, בדיבור ובתוך הודעה', sent.includes('❤️') && sent.includes('👍') && sent.includes('אני מגיע 👌') && [CE, CE2, CD].every((x) => x.used === x.total && ended(x.transcript)) && said(CD.transcript, 'סמלון מעולה'));
+  {
+    const { emojify, spokenEmoji } = await import('../src/emoji.js');
+    check('סמלונים: דיבור הופך לסמלון, ו"תודה" לבד נשארת מילה', emojify('לב') === '❤️' && emojify('תודה') === 'תודה' && emojify('אני מגיע אימוג׳י לב') === 'אני מגיע ❤️' && emojify('שלום סמיילי צוחק') === 'שלום 😂');
+    check('סמלונים: הודעה שהתקבלה מוקראת עם שם הסמלון', spokenEmoji('מגיע ❤️❤️👍').includes('לב ולייק') && spokenEmoji('😂😂') === 'סמלון צחוק.' && spokenEmoji('סתם 🦄 משהו') === 'סתם משהו');
+  }
   // תשובה בפקודה קולית אחת: "תענה לו שאני מגיע"
   const CV = await drive('callCv', ['4', '9', 'תענה לו שאני מגיע בעוד חמש דקות', '1', '0', '0', '0']);
   check('צ׳אט: "תענה לו ש..." שולח את התוכן אחרי אישור', (globalThis.__chatSent || []).includes('אני מגיע בעוד חמש דקות') && CV.used === CV.total && ended(CV.transcript));

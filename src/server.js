@@ -22,7 +22,9 @@ import * as gchat from './gchat.js';
 import * as alerts from './alerts.js';
 import { tokens as yemotTokens, uploadText, getText } from './yemot.js';
 import { addKeyRoutes } from './keyspage.js';
-import { voiceFile, googleVoiceOn, DEFAULT_VOICE, RATES, VOICES, VOICE_CATS, voicesIn, catOf, voiceAvailable, defaultVoice, edgeVoiceOn } from './voice.js';
+import { EMOJI_MENU, emojify, spokenEmoji } from './emoji.js';
+import { saveVoice, voiceUrl, voiceIdsIn, loadVoice, addVoiceRoutes } from './voicemsg.js';
+import { voiceFile, uploadAudio, googleVoiceOn, DEFAULT_VOICE, RATES, VOICES, VOICE_CATS, voicesIn, catOf, voiceAvailable, defaultVoice, edgeVoiceOn } from './voice.js';
 import { getSetting, setSetting as setLineSetting, addRule, listRules, removeRule } from './rules.js';
 import { addMyRoutes } from './my.js';
 import { addHomeRoutes } from './home.js';
@@ -692,7 +694,8 @@ async function chatMode(call, opts = {}) {
         try {
           if (r.action === 'chat_list' || !call.chatList) call.chatList = await waitFor(call, gchat.spaces(g, 9));
           const list = call.chatList || [];
-          const pick = r.name ? gchat.findByName(list, r.name) : list[Math.max(0, Number(r.index || 1) - 1)];
+          let pick = r.name ? gchat.findByName(list, r.name) : list[Math.max(0, Number(r.index || 1) - 1)];
+          if (!pick && r.name && r.action !== 'chat_list') pick = await waitFor(call, gchat.findDm(g, r.name)).catch(() => null);
           if (r.action === 'chat_list') {
             const nu = list.filter((x) => x.unread).length;
             answer = list.length ? `${nu ? `יש ${nu} שיחות עם הודעות חדשות. ` : ''}${list.map((x, i) => `${i + 1}, ${x.name}${x.unread ? ', חדש' : ''}`).join('. ')}. אפשר לומר למשל תקריא את השיחה עם דוד, או תשלח לשני ש...` : 'אין שיחות בצ׳אט';
@@ -700,10 +703,10 @@ async function chatMode(call, opts = {}) {
           else if (r.action === 'chat_open') {
             const ms = await waitFor(call, gchat.messages(g, pick.id, 6));
             gchat.markRead(g, pick.id);
-            answer = ms.length ? `השיחה עם ${pick.name}. ${ms.map((m) => `${m.self ? 'אתה כתבת' : `${m.who} כתב`}: ${m.text}`).join('. ')}` : 'אין הודעות בשיחה הזו';
+            answer = ms.length ? `השיחה עם ${pick.name}. ${spokenChat(ms)}` : 'אין הודעות בשיחה הזו';
           } else if (!r.text) answer = 'לא הבנתי מה לשלוח';
           else {
-            const ok = await ask(call, `לשלוח ל${pick.name}: ${r.text}. לשליחה הקישו 1, לביטול 2`, [1, 2], { sec_wait: 10 });
+            const ok = await ask(call, `לשלוח ל${pick.name}: ${spokenEmoji(r.text)}. לשליחה הקישו 1, לביטול 2`, [1, 2], { sec_wait: 10 });
             if (ok === '1') {
               await waitFor(call, gchat.send(g, pick.id, r.text));
               answer = 'ההודעה נשלחה';
@@ -1694,14 +1697,14 @@ async function mailModeInner(call, ready = null) {
     let stay = true;
     while (stay) {
       const long = String(m.text || '').length > 900;
-      let c = await ask(call, `${i + 1}, מ${m.from}, ${m.subject}. ${long ? 'מייל ארוך. ' : ''}שמיעה 1, מענה 2, הבא 3, סיכום 4, מייל חדש 7, פקודה קולית 9, תפריט 0`, [0, 1, 2, 3, 4, 7, 9], { sec_wait: 8, allow_empty: true, empty_val: '3' });
+      let c = await ask(call, `${i + 1}, מ${m.from}, ${spokenEmoji(m.subject)}. ${long ? 'מייל ארוך. ' : ''}שמיעה 1, מענה 2, הבא 3, סיכום 4, מייל חדש 7, פקודה קולית 9, תפריט 0`, [0, 1, 2, 3, 4, 7, 9], { sec_wait: 8, allow_empty: true, empty_val: '3' });
       if (c === '9') c = (await voicePick(call, [[/סכם|סיכום|בקצרה/, '4'], [/תקריא|תשמיע|שמיעה|מה כתוב/, '1'], [/תענה|תשובה|להשיב|מענה/, '2'], [/הבא|הבאה|דלג|תמשיך/, '3'], [/חדש|תשלח|לכתוב/, '7'], [/תפריט|יציאה|די|חזרה/, '0']])) || '';
       if (c === '0') return;
       if (c === '4') {
         const sum = await waitFor(call, ai.chat([], `סכם בעברית, בשניים או שלושה משפטים קצרים, את המייל הבא. כתוב רק את הסיכום.\nמאת: ${m.from}\nנושא: ${m.subject}\n${String(m.text || '').slice(0, 6000)}`, '', false));
         await speak(call, `בקצרה: ${sum}`);
       } else if (c === '1') {
-        await speak(call, m.text || 'ההודעה ריקה');
+        await speak(call, spokenEmoji(m.text) || 'ההודעה ריקה');
         prov.markRead(m.uid).catch(() => {});
       } else if (c === '2') {
         await replyFlow(call, prov, m);
@@ -1746,17 +1749,8 @@ async function composeBody(call, audio = true) {
     return rp[Number(n) - 1] ? { text: rp[Number(n) - 1] } : null;
   }
   if (c === '2') {
-    for (let k = 0; k < 3; k++) {
-      const text = await listen(call, 'דברו אחרי הצליל, וסולמית בסוף', 90, null);
-      if (!text) {
-        await speak(call, 'לא שמעתי דבר');
-        return null;
-      }
-      const ok = await ask(call, `${text}. לשלוח 1, מחדש 2, ביטול 0`, [0, 1, 2], { sec_wait: 10, allow_empty: true, empty_val: '0' });
-      if (ok === '1') return { text };
-      if (ok !== '2') return null;
-    }
-    return null;
+    const text = await dictate(call);
+    return text ? { text } : null;
   }
   if (c === '3' || c === '4') {
     const r = await recordWav(call, 'הקליטו אחרי הצליל, וסולמית בסוף', 180, c === '4');
@@ -1963,9 +1957,9 @@ function chatAgo(t) {
 }
 // טקסט של הודעה כמו שנוח לשמוע: בלי קישורים ארוכים, בלי סמלונים
 function chatText(t) {
-  let x = String(t || '')
-    .replace(/https?:\/\/\S+/g, ' קישור ')
-    .replace(/[\p{Extended_Pictographic}\u{1F3FB}-\u{1F3FF}\uFE0F\u200D]/gu, ' ')
+  let x = spokenEmoji(String(t || '')
+    .replace(/\s*לשמיעה:?\s*https?:\/\/\S+\/a\/[\w-]{16}/g, '')
+    .replace(/https?:\/\/\S+/g, ' קישור '))
     .replace(/[*_~`]/g, '')
     .replace(/\s+/g, ' ')
     .trim();
@@ -1997,16 +1991,31 @@ function replyFromVoice(t) {
   return body.length >= 2 ? body : '';
 }
 
+// בחירת סמלון בהקשה. מחזיר את הסמלון, או ריק בביטול
+async function pickEmoji(call) {
+  const k = await ask(call, `${EMOJI_MENU.map(([, n], i) => `${n} ${i + 1}`).join(', ')}, ביטול 0`, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], { sec_wait: 9, allow_empty: true, empty_val: '0' });
+  return EMOJI_MENU[Number(k) - 1]?.[0] || '';
+}
+
+// דיבור שהופך לטקסט, עם אישור לפני שליחה. "אימוג׳י לב" בדיבור הופך ל-❤️, ואפשר להוסיף סמלון בהקשה
 async function dictate(call, prompt = 'דברו אחרי הצליל, וסולמית בסוף') {
   for (let k = 0; k < 3; k++) {
-    const text = await listen(call, prompt, 90, null);
+    let text = emojify(await listen(call, prompt, 90, null));
     if (!text) {
       await speak(call, 'לא שמעתי דבר');
       return null;
     }
-    const ok = await ask(call, `${text}. לשלוח 1, מחדש 2, ביטול 0`, [0, 1, 2], { sec_wait: 10, allow_empty: true, empty_val: '0' });
-    if (ok === '1') return text;
-    if (ok !== '2') return null;
+    while (true) {
+      const ok = await ask(call, `${spokenEmoji(text)}. לשלוח 1, מחדש 2, להוסיף סמלון 3, ביטול 0`, [0, 1, 2, 3], { sec_wait: 10, allow_empty: true, empty_val: '0' });
+      if (ok === '1') return text;
+      if (ok === '3') {
+        const e = await pickEmoji(call);
+        if (e) text = `${text} ${e}`;
+        continue;
+      }
+      if (ok !== '2') return null;
+      break;
+    }
   }
   return null;
 }
@@ -2084,7 +2093,22 @@ async function chatSpace(call, g, sp, { intro = false } = {}) {
   let onlyNew = !!sp.unread;
   let seen = ''; // הזמן של ההודעה האחרונה ששמענו
   let prefix = '';
-  const MENU = 'מענה 1, תשובה מוכנה 2, שוב 3, קודמות 4, הבאה 5, לחכות לתשובה 6, פקודה קולית 9, חזרה 0';
+  const MENU = 'מענה 1, תשובה מוכנה 2, שוב 3, קודמות 4, הבאה 5, לחכות לתשובה 6, הקלטה 7, סמלון 8, פקודה קולית 9, חזרה 0';
+  // הודעות קוליות שנשלחו מהקו: משמיעים את ההקלטה עצמה במקום קישור
+  const playVoices = async (ms) => {
+    const token = tokenFor(call);
+    if (!token) return;
+    for (const m of ms.filter((x) => !x.self)) {
+      for (const id of voiceIdsIn(m.text).slice(0, 3)) {
+        try {
+          const p = await waitFor(call, uploadAudio(token, `vm_${id}`, loadVoice(id)));
+          await call.read([T(`ההודעה הקולית של ${m.who}`), { type: 'file', data: p }], 'tap', { max_digits: 1, min_digits: 1, sec_wait: 1, allow_empty: true, empty_val: 'None', digits_allowed: [] });
+        } catch (e) {
+          if (isControl(e)) throw e;
+        }
+      }
+    }
+  };
   const sendText = async (text) => {
     try {
       await waitFor(call, gchat.send(g, sp.id, text));
@@ -2112,19 +2136,20 @@ async function chatSpace(call, g, sp, { intro = false } = {}) {
       else txt = ms.length ? spokenChat(ms) : 'אין הודעות בשיחה';
       const title = sp.kind === 'group' ? `בקבוצה ${sp.name}. ` : intro && !ms.some((m) => !m.self) ? `השיחה עם ${sp.name}. ` : '';
       await speak(call, `${title}${txt}`);
+      await playVoices(news.length ? news : ms);
       seen = newestT(ms) || seen;
       sp.unread = false;
       onlyNew = false;
       intro = false;
       read = false;
     }
-    let c = await ask(call, `${prefix}${MENU}`, [0, 1, 2, 3, 4, 5, 6, 9], { sec_wait: 8, allow_empty: true, empty_val: '0' });
+    let c = await ask(call, `${prefix}${MENU}`, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], { sec_wait: 8, allow_empty: true, empty_val: '0' });
     prefix = '';
     if (c === '9') {
       const t = await listen(call, 'מה לעשות? למשל: תענה לו שאני בדרך', 15, null);
-      const body = replyFromVoice(t);
+      const body = emojify(replyFromVoice(t));
       if (body) {
-        const ok = await ask(call, `${body}. לשלוח 1, ביטול 0`, [0, 1], { sec_wait: 8, allow_empty: true, empty_val: '0' });
+        const ok = await ask(call, `${spokenEmoji(body)}. לשלוח 1, ביטול 0`, [0, 1], { sec_wait: 8, allow_empty: true, empty_val: '0' });
         if (ok === '1') await sendText(body);
         else prefix = 'בוטל. ';
         continue;
@@ -2136,6 +2161,8 @@ async function chatSpace(call, g, sp, { intro = false } = {}) {
         [/קודמות|ישנות|קודם/, '4'],
         [/הבאה|הבא|הלאה|אחרת/, '5'],
         [/תחכה|לחכות|חכה|המתן/, '6'],
+        [/הקלטה|להקליט|תקליט|קולית/, '7'],
+        [/סמלון|אימוג|סמיילי/, '8'],
         [/רשימה|שיחות|חזרה|די|יציאה/, '0'],
       ].find(([re]) => re.test(t));
       if (!hit) {
@@ -2156,6 +2183,18 @@ async function chatSpace(call, g, sp, { intro = false } = {}) {
       if (text) await sendText(text);
       else prefix = 'לא נשלח. ';
     }
+    if (c === '7') {
+      const r = await recordWav(call, 'הקליטו אחרי הצליל, וסולמית בסוף', 180, true);
+      if (!r?.wav) prefix = 'לא נשלח. ';
+      else {
+        const id = saveVoice(r.wav);
+        await sendText(`🎤 הודעה קולית${r.text ? `: ${r.text}` : ''}\nלשמיעה: ${voiceUrl(id, call.req)}`);
+      }
+    }
+    if (c === '8') {
+      const e = await pickEmoji(call);
+      if (e) await sendText(e);
+    }
     if (c === '2') {
       const rp = repliesOf(call);
       const k = await ask(call, `${rp.map((x, i) => `${x}, ${i + 1}`).join('. ')}. ביטול 0`, [0, 1, 2, 3, 4], { sec_wait: 9, allow_empty: true, empty_val: '0' });
@@ -2173,6 +2212,7 @@ async function chatSpace(call, g, sp, { intro = false } = {}) {
         gchat.markRead(g, sp.id);
         seen = newestT(fresh);
         await speak(call, spokenChat(fresh));
+        await playVoices(fresh);
       } else prefix = 'עדיין אין תשובה. ';
     }
   }
@@ -2744,6 +2784,7 @@ function addWebRoutes(app) {
   addAdminRoutes(app);
   addMyRoutes(app);
   addPoolRoutes(app);
+  addVoiceRoutes(app);
   app.use((_req, res, next) => {
     res.set({ 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' });
     next();
