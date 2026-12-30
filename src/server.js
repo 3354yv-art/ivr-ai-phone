@@ -360,7 +360,7 @@ async function chatMode(call, opts = {}) {
     if (!cmd && /^(כמה (שווה|שווים|זה)|מה השער|שער)/.test(qq)) cmd = await waitFor(call, currency(qq).catch(() => null));
     if (!cmd && call.phone) {
       let nm;
-      if ((nm = qq.match(/^(?:תרשום|תכתוב|תשמור)(?: לי)?(?: פתק)?(?: ש| ל)?\s+(.+)$/)) && !/רשימת קניות/.test(qq)) {
+      if ((nm = qq.match(/^(?:תרשום|תכתוב|תשמור)(?: לי)?(?: פתק)?(?: ש| ל)?\s+(.+)$/)) && !/רשימת קניות/.test(qq) && !/מייל|אימייל|צ['׳]?אט|צאט|הודעה|תשובה/.test(qq)) {
         cmd = users.addNote(call.phone, nm[1]) ? `רשמתי פתק: ${nm[1]}` : 'לא הצלחתי לרשום';
       } else if ((nm = qq.match(/^תוסיף (?:לי )?(?:ל)?רשימת (?:ה)?קניות\s+(.+)$/) || qq.match(/^תוסיף (.+) ל(?:רשימת )?(?:ה)?קניות$/))) {
         cmd = users.addNote(call.phone, nm[1], 'shop') ? `הוספתי לרשימת הקניות: ${nm[1]}` : 'לא הצלחתי להוסיף';
@@ -672,17 +672,7 @@ async function chatMode(call, opts = {}) {
               } else answer = 'בוטל, לא נשלח';
             }
           } else {
-            const g = users.getGScript(call.phone);
-            const to = String(r.to || '').replace(/\s/g, '').toLowerCase();
-            if (!g) answer = 'שליחת מייל חדש עובדת רק עם חשבון גוגל מחובר';
-            else if (!/^[^@]+@[^@]+\.[a-z]{2,}$/.test(to)) answer = 'לא הבנתי את כתובת המייל. אפשר לומר אותה שוב, אות אחר אות';
-            else {
-              const ok = await ask(call, `לשלוח ל ${spellEmail(to)}, בנושא ${r.subject || 'בלי נושא'}: ${r.text}. לשליחה הקישו 1, לביטול 2`, [1, 2], { sec_wait: 10 });
-              if (ok === '1') {
-                await waitFor(call, gscript.call(g.url, g.secret, 'send', { to, subject: r.subject || '', body: r.text || '' }));
-                answer = 'המייל נשלח';
-              } else answer = 'בוטל, לא נשלח';
-            }
+            answer = await richMailFlow(call, r);
           }
         } catch (e) {
           if (isControl(e)) throw e;
@@ -1690,10 +1680,10 @@ async function mailMode(call) {
   }
 }
 
-async function mailModeInner(call) {
+async function mailModeInner(call, ready = null) {
   const prov = providerFor(call);
   if (!prov) return registerFlow(call);
-  const msgs = await waitFor(call, prov.unread(5));
+  const msgs = ready || (await waitFor(call, prov.unread(5)));
   if (!msgs.length) {
     const c = await ask(call, 'אין מיילים חדשים. מייל חדש 1, חזרה 0', [0, 1], { sec_wait: 7, allow_empty: true, empty_val: '0' });
     if (c === '1') await composeFlow(call);
@@ -1814,6 +1804,79 @@ async function composeFlow(call) {
   if (body.wav) await waitFor(call, gscript.call(g.url, g.secret, 'sendAudio', { to, subject, body: body.text || 'מצורפת הודעה קולית', b64: body.wav.toString('base64') }));
   else await waitFor(call, gscript.call(g.url, g.secret, 'send', { to, subject, body: body.text }));
   await speak(call, 'נשלח');
+}
+
+// ---------- מייל מלא מהעוזר: נמען לפי שם, שורות, וקבצים מצורפים מהדרייב ----------
+async function findRecipient(g, who) {
+  const w = String(who || '').trim();
+  const email = w.replace(/\s/g, '').toLowerCase();
+  if (EMAIL_RE.test(email)) return { email, name: '' };
+  if (!w) return null;
+  const x = await gscript.api(g, 'get', 'https://people.googleapis.com/v1/people:searchContacts?readMask=names,emailAddresses&query=' + encodeURIComponent(w.replace(/^ל/, '')));
+  const p = (x?.data?.results || []).map((h) => h.person).find((q) => q?.emailAddresses?.length);
+  return p ? { email: p.emailAddresses[0].value, name: p.names?.[0]?.displayName || w } : null;
+}
+async function findDriveFile(g, name) {
+  const q = `name contains '${String(name).replace(/['\\]/g, ' ').trim()}' and trashed = false`;
+  const x = await gscript.api(g, 'get', `https://www.googleapis.com/drive/v3/files?pageSize=3&orderBy=modifiedTime desc&fields=files(id,name,mimeType,size)&q=${encodeURIComponent(q)}`);
+  return (x?.data?.files || [])[0] || null;
+}
+async function richMailFlow(call, r) {
+  const g = users.getGScript(call.phone);
+  if (!g) return 'שליחת מייל חדש עובדת עם חשבון גוגל מחובר';
+  const rec = await waitFor(call, findRecipient(g, r.to));
+  if (!rec) return `לא מצאתי כתובת מייל ל${r.to || 'נמען'}. אפשר לומר את הכתובת עצמה, או את השם כמו שהוא שמור באנשי הקשר`;
+  let subject = String(r.subject || '').trim();
+  let text = String(r.text || '').replace(/\\n/g, '\n').trim();
+  const files = [];
+  for (const nm of (Array.isArray(r.attach) ? r.attach : r.attach ? [r.attach] : []).slice(0, 5)) {
+    const f = await waitFor(call, findDriveFile(g, nm));
+    if (!f) return `לא מצאתי בדרייב קובץ בשם ${nm}. לא שלחתי כלום`;
+    files.push(f);
+  }
+  for (let round = 0; round < 4; round++) {
+    const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
+    const c = await ask(call, `מייל ל${rec.name || ''} ${rec.name ? '' : spellEmail(rec.email)}, בנושא ${subject || 'בלי נושא'}. ${lines.map((l, i) => (i ? l : `שורה ראשונה: ${l}`)).join('. ')}.${files.length ? ` מצורף: ${files.map((f) => f.name).join(', ')}.` : ''} לשליחה 1, לתיקון 2, ביטול 0`, [0, 1, 2], { sec_wait: 12, allow_empty: true, empty_val: '0' });
+    if (c === '1') {
+      await waitFor(call, gscript.call(g.url, g.secret, 'sendRich', { to: rec.email, subject, body: text, fileIds: files.map((f) => f.id) }));
+      return 'נשלח';
+    }
+    if (c !== '2') return 'בוטל, לא נשלח';
+    const fix = await listen(call, 'מה לשנות?', 20, null);
+    if (!fix) continue;
+    const out = await waitFor(call, ai.chat([], `זה מייל שנכתב לפי בקשה. תקן אותו לפי ההוראה, ושמור על כל השאר. החזר רק JSON בצורה {"subject":"...","text":"..."} כש-\\n הוא מעבר שורה.\nנושא: ${subject}\nתוכן:\n${text}\nההוראה: ${fix}`, '', false));
+    try {
+      const j = JSON.parse(String(out).match(/\{[\s\S]*\}/)[0]);
+      if (j.text) text = String(j.text).replace(/\\n/g, '\n');
+      if (j.subject) subject = String(j.subject);
+    } catch {
+      await speak(call, 'לא הצלחתי לתקן, נסו לומר את זה אחרת');
+    }
+  }
+  return 'בוטל, לא נשלח';
+}
+
+// ---------- סיכום מהיר של המיילים: מה צריך תשומת לב ומה לא ----------
+async function mailBriefMode(call) {
+  const prov = providerFor(call);
+  if (!prov) return registerFlow(call);
+  const msgs = await waitFor(call, prov.unread(15));
+  if (!msgs.length) return speak(call, 'אין מיילים חדשים');
+  const list = msgs.map((m, i) => `#${i + 1} מאת: ${m.from} | נושא: ${m.subject} | ${String(m.text || '').replace(/\s+/g, ' ').slice(0, 500)}`).join('\n');
+  const out = await waitFor(call, ai.chat([], `אלה המיילים שלא נקראו. לכל מייל קבע אם הוא צריך תשומת לב (דורש תשובה, פעולה, תשלום, מועד, או נשלח מאדם אמיתי באופן אישי) או לא (פרסומת, ניוזלטר, התראה אוטומטית, קבלה רגילה), ותאר במשפט קצר מאוד במה מדובר. החזר רק JSON: [{"n":1,"important":true,"about":"..."}]\n${list}`, '', false));
+  let items = [];
+  try {
+    items = JSON.parse(String(out).match(/\[[\s\S]*\]/)[0]).filter((x) => msgs[Number(x.n) - 1]);
+  } catch { /* בלי סיכום חכם: מקריאים לפי הסדר */ }
+  if (!items.length) items = msgs.map((m, i) => ({ n: i + 1, important: true, about: m.subject }));
+  const imp = items.filter((x) => x.important);
+  const rest = items.filter((x) => !x.important);
+  const line = (x) => `מ${msgs[x.n - 1].from}: ${/[א-תa-z0-9]/i.test(String(x.about || '')) ? x.about : msgs[x.n - 1].subject}`;
+  await speak(call, `${msgs.length === 1 ? 'מייל אחד' : `${msgs.length} מיילים`}. ${imp.length ? `צריך תשומת לב: ${imp.map(line).join('. ')}.` : 'אין משהו דחוף.'} ${rest.length ? `לא דחוף: ${rest.map(line).join('. ')}.` : ''}`);
+  const c = await ask(call, `${imp.length ? 'לשמיעת המיילים החשובים 1, ' : ''}לכל המיילים 2, לעוזר 3, חזרה 0`, [0, 1, 2, 3], { sec_wait: 8, allow_empty: true, empty_val: '0' });
+  if (c === '1' && imp.length) return mailModeInner(call, imp.map((x) => msgs[x.n - 1]));
+  if (c === '2') return mailModeInner(call, msgs);
+  if (c === '3') return chatMode(call);
 }
 
 // ---------- צינתוקים ----------
@@ -2287,13 +2350,14 @@ async function handlerInner(call) {
     const nm = users.nameOf(call.phone);
     const hello = first ? `שלום${nm ? ` ${nm}` : ''}${isDonor(call.phone) ? ', תודה שאתה מתומכי הקו' : ''}. ` : '';
     const news = first ? newsLine(call) : '';
-    let d = await ask(call, `${hello}${news}מייל, 1. צ׳אט, 2. שיחה עם AI, 3. עוזר שמבצע פעולות, 4. חיפוש ואתרים, 5. הגדרות, 6. פקודה קולית, 9. יציאה, 0`, [0, 1, 2, 3, 4, 5, 6, 9], { sec_wait: 6, allow_empty: true, empty_val: 'E' });
+    let d = await ask(call, `${hello}${news}שמיעת מיילים, 1. סיכום מהיר, 2. העוזר, 3. צ׳אט, 4. חיפוש ואתרים, 5. הגדרות, 6. פקודה קולית, 9. יציאה, 0`, [0, 1, 2, 3, 4, 5, 6, 9], { sec_wait: 6, allow_empty: true, empty_val: 'E' });
     if (d === '9') {
       // פקודה קולית מהתפריט הראשי: מייל וצ'אט ישר, וכל דבר אחר עובר לעוזר שמבצע פעולות
       const t = await listen(call, 'אמרו מה לעשות. למשל: תקריא לי את המיילים, או תכתוב לדוד בצ׳אט שאני מאחר', 15, null);
       if (!t) continue;
       if (/^(מייל|מיילים|תיבת הדואר)[.!? ]*$/.test(t)) d = '1';
-      else if (/^(צ׳?'?אט|צאט|צ'אטים|צאטים)[.!? ]*$/.test(t)) d = '2';
+      else if (/^(צ׳?'?אט|צאט|צ'אטים|צאטים)[.!? ]*$/.test(t)) d = '4';
+      else if (/^(סיכום|תסכם|מה חשוב|מה דחוף)/.test(t)) d = '2';
       else {
         try {
           await chatMode(call, { first: t });
@@ -2313,7 +2377,7 @@ async function handlerInner(call) {
     if (d === '0') {
       return call.id_list_message([T('להתראות'), { type: 'go_to_folder', data: 'hangup' }]);
     }
-    const fn = { 1: mailMode, 2: chatGoogleMode, 3: (c) => chatMode(c, { plain: true }), 4: chatMode, 5: webMode, 6: personalMode }[d];
+    const fn = { 1: mailMode, 2: mailBriefMode, 3: chatMode, 4: chatGoogleMode, 5: webMode, 6: personalMode }[d];
     if (!fn) continue;
     try {
       await fn(call);
