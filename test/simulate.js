@@ -270,6 +270,8 @@ check('התאמה אישית: נשמר מהאיזור האישי ומ"תזכור
     if (action === 'replyAudio' || action === 'sendAudio' || action === 'send' || action === 'sendRich') { (globalThis.__audioSent ||= []).push({ action, ...args }); return true; }
     if (action !== 'api') return undefined;
     const u = String(args.url);
+    if (u.includes('gmail/v1/users/me/messages/send')) { (globalThis.__gmailSent ||= []).push(Buffer.from(args.body.raw.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8')); return { status: 200, data: { id: 'sent1' } }; }
+    if (u.includes('/permissions')) { (globalThis.__shared ||= []).push(u); return { status: 200, data: {} }; }
     if (u.includes('drive/v3/files') && decodeURIComponent(u).includes('חוזה')) return { status: 200, data: { files: [{ id: 'f1', name: 'חוזה שכירות.pdf' }] } };
     if (u.endsWith('/people/me?personFields=names')) return { status: 200, data: { resourceName: 'people/111' } };
     if (u.includes('/people/222')) return { status: 200, data: { names: [{ displayName: 'שמעון לוי' }] } };
@@ -326,8 +328,10 @@ check('התאמה אישית: נשמר מהאיזור האישי ומ"תזכור
   check('סיכום מהיר: מה צריך תשומת לב, עם כל המיילים', said(BR.transcript, 'תשומת לב') && said(BR.transcript, 'פגישה מחר') && BR.used === BR.total && ended(BR.transcript));
   // מייל מלא מהעוזר: נמען לפי שם, שורות, וקובץ מהדרייב
   const RM = await drive('callRm', ['3', 'תכתוב לדוד מייל בס"ד שורה חדשה שלום שורה חדשה מצורף החוזה ותצרף את חוזה', '1', 'די', '0']);
-  const rich = (globalThis.__audioSent || []).find((x) => x.action === 'sendRich');
-  check('עוזר: מייל מלא עם שורות וקובץ מצורף מהדרייב', rich && rich.body.split('\n')[0] === 'בס"ד' && rich.body.split('\n')[1] === 'שלום' && rich.fileIds?.[0] === 'f1' && /@/.test(rich.to) && said(RM.transcript, 'שורה ראשונה'));
+  const mime = (globalThis.__gmailSent || [])[0] || '';
+  const part = (type) => { const m = mime.split(`Content-Type: ${type}; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n`)[1]; return m ? Buffer.from(m.split('\r\n')[0], 'base64').toString('utf8') : ''; };
+  const plain = part('text/plain');
+  check('עוזר: מייל מלא עם שורות וקובץ מהדרייב כקישור', mime.includes('To: david@example.com') && plain.split('\n')[0] === 'בס"ד' && plain.split('\n')[1] === 'שלום' && plain.includes('חוזה שכירות.pdf') && part('text/html').includes('dir="rtl"') && (globalThis.__shared || []).some((u) => u.includes('/files/f1/permissions')) && said(RM.transcript, 'שורה ראשונה'));
   // צינתוקים: הפעלה, הרשמה חד פעמית, וצינתוק כשמגיע מייל חדש
   const { cfg: c3 } = await import('../src/config.js');
   c3.yemotToken = '0773202844:1234';

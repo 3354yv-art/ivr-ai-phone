@@ -1816,9 +1816,33 @@ async function findRecipient(g, who) {
   const p = (x?.data?.results || []).map((h) => h.person).find((q) => q?.emailAddresses?.length);
   return p ? { email: p.emailAddresses[0].value, name: p.names?.[0]?.displayName || w } : null;
 }
+// שולח מייל דרך ממשק ג'ימייל עצמו (בלי לשנות את הסקריפט): עברית מימין לשמאל, עם מעברי השורות כמו שנאמרו,
+// וקבצים מהדרייב כקישורים בסוף המייל
+async function gmailSend(g, { to, subject, body, links = [] }) {
+  const esc = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const html = `<div dir="rtl" style="font-family:Arial,sans-serif;font-size:15px">${esc(body).split('\n').join('<br>')}${links.length ? `<br><br>${links.map((l) => `📎 <a href="${esc(l.url)}">${esc(l.name)}</a>`).join('<br>')}` : ''}</div>`;
+  const text = `${body}${links.length ? `\n\n${links.map((l) => `${l.name}: ${l.url}`).join('\n')}` : ''}`;
+  const b64 = (t) => Buffer.from(t, 'utf8').toString('base64');
+  const boundary = `b${Date.now()}`;
+  const mime = [
+    `To: ${to}`,
+    `Subject: =?UTF-8?B?${b64(subject || '')}?=`,
+    'MIME-Version: 1.0',
+    `Content-Type: multipart/alternative; boundary="${boundary}"`,
+    '',
+    `--${boundary}`, 'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', b64(text),
+    `--${boundary}`, 'Content-Type: text/html; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', b64(html),
+    `--${boundary}--`, '',
+  ].join('\r\n');
+  const raw = Buffer.from(mime, 'utf8').toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const r = await gscript.api(g, 'post', 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send', { raw });
+  if (!r || r.status >= 300) throw new Error(`ג'ימייל ${r?.status || ''}`);
+  return true;
+}
+
 async function findDriveFile(g, name) {
   const q = `name contains '${String(name).replace(/['\\]/g, ' ').trim()}' and trashed = false`;
-  const x = await gscript.api(g, 'get', `https://www.googleapis.com/drive/v3/files?pageSize=3&orderBy=modifiedTime desc&fields=files(id,name,mimeType,size)&q=${encodeURIComponent(q)}`);
+  const x = await gscript.api(g, 'get', `https://www.googleapis.com/drive/v3/files?pageSize=3&orderBy=modifiedTime desc&fields=files(id,name,mimeType,webViewLink)&q=${encodeURIComponent(q)}`);
   return (x?.data?.files || [])[0] || null;
 }
 async function richMailFlow(call, r) {
@@ -1836,9 +1860,15 @@ async function richMailFlow(call, r) {
   }
   for (let round = 0; round < 4; round++) {
     const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
-    const c = await ask(call, `מייל ל${rec.name || ''} ${rec.name ? '' : spellEmail(rec.email)}, בנושא ${subject || 'בלי נושא'}. ${lines.map((l, i) => (i ? l : `שורה ראשונה: ${l}`)).join('. ')}.${files.length ? ` מצורף: ${files.map((f) => f.name).join(', ')}.` : ''} לשליחה 1, לתיקון 2, ביטול 0`, [0, 1, 2], { sec_wait: 12, allow_empty: true, empty_val: '0' });
+    const c = await ask(call, `מייל ל${rec.name || ''} ${rec.name ? '' : spellEmail(rec.email)}, בנושא ${subject || 'בלי נושא'}. ${lines.map((l, i) => (i ? l : `שורה ראשונה: ${l}`)).join('. ')}.${files.length ? ` מצורף כקישור לדרייב: ${files.map((f) => f.name).join(', ')}. הקישור ייפתח לכל מי שמקבל אותו.` : ''} לשליחה 1, לתיקון 2, ביטול 0`, [0, 1, 2], { sec_wait: 12, allow_empty: true, empty_val: '0' });
     if (c === '1') {
-      await waitFor(call, gscript.call(g.url, g.secret, 'sendRich', { to: rec.email, subject, body: text, fileIds: files.map((f) => f.id) }));
+      // קבצים מצורפים: פותחים לצפייה למי שיש לו את הקישור (רק אחרי שהמתקשר אישר בהקשה 1)
+      const links = [];
+      for (const f of files) {
+        await waitFor(call, gscript.api(g, 'post', `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(f.id)}/permissions`, { role: 'reader', type: 'anyone' }));
+        links.push({ name: f.name, url: f.webViewLink || `https://drive.google.com/file/d/${f.id}/view` });
+      }
+      await waitFor(call, gmailSend(g, { to: rec.email, subject, body: text, links }));
       return 'נשלח';
     }
     if (c !== '2') return 'בוטל, לא נשלח';
