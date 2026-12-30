@@ -1,5 +1,7 @@
 // כל ההגדרות נקראות ממשתני סביבה (קובץ .env בשרת)
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import { keysOf, pick } from './keys.js';
 const list = (s) => (s || '').split(',').map((x) => x.trim()).filter(Boolean);
 
@@ -67,4 +69,20 @@ export function adminKeyOk(k) {
   if (cfg.key && k === cfg.key) return true;
   const h = process.env.IVR_KEY2_HASH || '';
   return !!h && crypto.createHash('sha256').update(k).digest('hex') === h.toLowerCase();
+}
+
+// קישור חד-פעמי לדף המפתחות: IVR_ONCE=<טביעת אצבע>:<עד מתי, במילישניות>.
+// עובד פעם אחת בלבד (אחרי שמירה מוצלחת) ורק עד הזמן שנקבע.
+const onceFile = () => path.join(process.env.DATA_DIR || './data', 'once-used.json');
+const onceUsed = () => { try { return JSON.parse(fs.readFileSync(onceFile(), 'utf8')); } catch { return []; } };
+export function onceOk(k) {
+  k = String(k || '');
+  const [h, until] = String(process.env.IVR_ONCE || '').split(':');
+  if (!k || !h || !(Number(until) > Date.now())) return false;
+  const kh = crypto.createHash('sha256').update(k).digest('hex');
+  return kh === h.toLowerCase() && !onceUsed().includes(kh);
+}
+export function useOnce(k) {
+  const kh = crypto.createHash('sha256').update(String(k || '')).digest('hex');
+  try { fs.mkdirSync(path.dirname(onceFile()), { recursive: true }); fs.writeFileSync(onceFile(), JSON.stringify([...onceUsed(), kh])); } catch {}
 }

@@ -400,6 +400,27 @@ check('התאמה אישית: נשמר מהאיזור האישי ומ"תזכור
   check('מפתחות: המפתח לא מוצג במלואו', !h.includes('gsk_good1111111111111111111111') && h.includes('…1111'));
 }
 
+// ---- קישור חד-פעמי לדף המפתחות ----
+{
+  const crypto = await import('crypto');
+  const tok = 'once-token-abc';
+  process.env.IVR_ONCE = `${crypto.createHash('sha256').update(tok).digest('hex')}:${Date.now() + 600000}`;
+  const g = await fetch(`${root}/keys?key=${tok}`);
+  const gh = await g.text();
+  check('חד-פעמי: הדף נפתח בלי רשימת המפתחות ובלי כפתור מחיקה', g.status === 200 && gh.includes('קישור חד-פעמי') && !gh.includes('מחק</button>'));
+  const del = await fetch(`${root}/keys/del`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ key: tok, kind: 'groq', tail: '1111' }), redirect: 'manual' });
+  check('חד-פעמי: אי אפשר למחוק מפתחות', del.status === 403);
+  const bad = await fetch(`${root}/keys`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ key: tok, keys: 'gsk_badkey4444444444444444444', kind: 'auto' }) });
+  const bh = await bad.text();
+  const p = await fetch(`${root}/keys`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ key: tok, keys: 'gsk_good5555555555555555555555', kind: 'auto' }) });
+  const ph = await p.text();
+  const again = await fetch(`${root}/keys?key=${tok}`);
+  check('חד-פעמי: מפתח לא תקין לא שורף את הקישור, שמירה טובה כן', bh.includes('לא עבדו') && ph.includes('נשמר') && again.status === 403);
+  process.env.IVR_ONCE = `${crypto.createHash('sha256').update('old-tok').digest('hex')}:${Date.now() - 1000}`;
+  check('חד-פעמי: קישור שפג תוקפו לא נפתח', (await fetch(`${root}/keys?key=old-tok`)).status === 403);
+  delete process.env.IVR_ONCE;
+}
+
 // ---- אבטחה ----
 const t = (u) => fetch(u).then((r) => r.text());
 check('מפתח שגוי נחסם', /hangup/.test(await t(`${root}/ivr?key=wrong&ApiCallId=b1&ApiPhone=0501234567&ApiDID=1&ApiExtension=1`)));
