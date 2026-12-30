@@ -177,14 +177,13 @@ async function quotaOk(call) {
   daily.set(k, n);
   if (daily.size > 5000) daily.clear();
   if (n <= limit) return true;
-  await speak(call, `הגעת למכסה של ${limit} שאלות להיום. תומכי הקו מקבלים שאלות ללא הגבלה. כדי לשמוע איך להצטרף, היכנס לאיזור האישי והקש 6`);
+  await speak(call, 'הגעת למכסת השאלות להיום. אפשר להמשיך מחר');
   return false;
 }
 
 // כתובת אתר כמו שאומרים אותה בטלפון: 129.159.151.3:6080 -> 129 נקודה 159 ... נקודתיים 6080
 const spokenSite = (p) => `${(cfg.baseUrl || '').replace(/^https?:\/\//, '').replace(/\./g, ' נקודה ').replace(/:/g, ' נקודתיים ')} לוכסן ${p}`;
 
-const donateInfo = () => `תומכי הקו מקבלים מענה מהיר בעדיפות, שאלות ללא הגבלה, תשובות מפורטות יותר, וזיכרון גדול יותר. כדי להצטרף, תורמים מפתח חינמי של גרוק. נכנסים לכתובת ${spokenSite('donate')}, באנגלית, ושם יש הסבר של דקה איך להשיג מפתח. בטופס מזינים גם את מספר הטלפון שממנו מתקשרים, וההטבות מתחילות מיד`;
 
 // ---------- היסטוריה: שומעים שאלות ותשובות קודמות, ואפשר להמשיך מכל אחת ----------
 const spokenWhen = (t) => new Date(t).toLocaleString('he-IL', { timeZone: 'Asia/Jerusalem', weekday: 'long', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -2215,10 +2214,7 @@ async function connectGoogleFlow(call) {
 // ---------- איזור אישי ----------
 async function personalMode(call) {
   while (true) {
-    const u = users.getUser(call.phone);
-    const state = u?.google?.refresh || u?.app || u?.gs?.url ? 'הג׳ימייל שלך מחובר' : 'הג׳ימייל שלך עדיין לא מחובר';
-    const np = users.getPrefs(call.phone).length;
-    const c = await ask(call, `האיזור האישי. ${state}. ${np ? `העוזר זוכר עליך ${np} דברים` : ''}. לשמיעת ההיסטוריה שלך, שאלות ותשובות, הקש 1, לחיבור ג׳ימייל או מתמחים טופ הקש 2, כדי לספר לעוזר משהו או להגיד לו איך לענות לך הקש 3, לשמיעת מה שהעוזר זוכר עליך הקש 4, למחיקת כל מה שהעוזר זוכר הקש 5, ${isDonor(call.phone) ? 'אתה מתומכי הקו, תודה' : 'כדי לשמוע איך להיות מתומכי הקו ולקבל הטבות הקש 6'}, לקבלת קוד כניסה לאיזור האישי באתר הקש 7, להגדרות קול ואורך תשובות הקש 8, לקיצורי אתרים הקש 9, לתפריט הראשי הקש 0`, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], { sec_wait: 9, allow_empty: true, empty_val: '0' });
+    const c = await ask(call, 'הגדרות. היסטוריה 1, חיבור גוגל 2, לספר לעוזר משהו 3, מה העוזר זוכר 4, מחיקת הזיכרון 5, קוד כניסה לאתר 7, קול, מהירות וצינתוקים 8, קיצורי אתרים 9, חזרה 0', [0, 1, 2, 3, 4, 5, 7, 8, 9], { sec_wait: 9, allow_empty: true, empty_val: '0' });
     if (c === '0') return;
     if (c === '1') {
       await historyMode(call);
@@ -2253,8 +2249,6 @@ async function personalMode(call) {
       const spaced = code.split('').join(', ');
       const site = spokenSite('my');
       await speak(call, `הקוד שלך הוא: ${spaced}. אחזור שוב: ${spaced}. הקוד תקף לרבע שעה. נכנסים לאתר ${site}, באנגלית, ומזינים את מספר הטלפון ואת הקוד. אחרי זה נשארים מחוברים. שם אפשר לחבר מייל וחשבון בפורום, ולראות מה העוזר זוכר עליך`);
-    } else if (c === '6') {
-      await speak(call, isDonor(call.phone) ? 'אתה כבר מתומכי הקו ומקבל את כל ההטבות. תודה רבה' : donateInfo());
     } else if (c === '5') {
       users.clearPrefs(call.phone);
       await speak(call, 'נמחק');
@@ -2548,7 +2542,7 @@ async function handlerInner(call) {
   let silent = 0;
   while (true) {
     const nm = users.nameOf(call.phone);
-    const hello = first ? `שלום${nm ? ` ${nm}` : ''}${isDonor(call.phone) ? ', תודה שאתה מתומכי הקו' : ''}. ` : '';
+    const hello = first ? `שלום${nm ? ` ${nm}` : ''}. ` : '';
     const news = first ? newsLine(call) : '';
     let d = await ask(call, `${hello}${news}שמיעת מיילים, 1. סיכום מהיר, 2. העוזר, 3. צ׳אט, 4. חיפוש ואתרים, 5. הגדרות, 6. פקודה קולית, 9. יציאה, 0`, [0, 1, 2, 3, 4, 5, 6, 9], { sec_wait: 6, allow_empty: true, empty_val: 'E' });
     if (d === '9') {

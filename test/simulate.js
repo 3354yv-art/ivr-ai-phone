@@ -142,11 +142,13 @@ check('התאמה אישית: נשמר מהאיזור האישי ומ"תזכור
   const { setSetting } = await import('../src/rules.js');
   setSetting('dailyLimit', 1);
   const G = await drive('callG', ['3', 'שאלה ראשונה', 'שאלה שנייה', '0']);
-  check('מכסה: מי שאינו תומך נעצר אחרי המכסה ושומע איך להצטרף', said(G.transcript, 'הגעת למכסה'));
+  check('מכסה: נעצר אחרי המכסה, בלי שום פרסומת לתומכים', said(G.transcript, 'הגעת למכסת') && !said(G.transcript, 'תומכי'));
   const don = await fetch(`${root}/donate`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ k: 'gsk_good1234567890123456789012', phone: '050-1234567', ok: '1' }) });
   check('תרומה: מפתח עם מספר טלפון נקלט', don.status === 200 && (await don.text()).includes('על שם המספר'));
   const H = await drive('callH', ['3', 'שאלה ראשונה', 'שאלה שנייה', 'די', '0']);
-  check('תומך: ברכה אישית ובלי מכסה', said(H.transcript, 'מתומכי הקו') && !said(H.transcript, 'הגעת למכסה') && H.used === H.total);
+  check('תומך: בלי מכסה, והברכה לא מזכירה תומכים', !said(H.transcript, 'תומכי') && !said(H.transcript, 'הגעת למכסת') && H.used === H.total);
+  const P6 = await drive('callP6', ['6', '0', '0']);
+  check('הגדרות: בלי "הג׳ימייל שלך מחובר" ובלי תומכי הקו', said(P6.transcript, 'הגדרות') && !said(P6.transcript, 'מחובר') && !said(P6.transcript, 'תומכי') && P6.used === P6.total);
   setSetting('dailyLimit', 0);
 }
 

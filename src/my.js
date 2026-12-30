@@ -7,7 +7,6 @@ import { cfg } from './config.js';
 import * as users from './users.js';
 import { verifyAccount } from './mail.js';
 import { Forum, FORUMS, dropForum } from './nodebb.js';
-import { isDonor } from './pool.js';
 import { historyFor, roleOf } from './admin.js';
 import { VOICES, VOICE_CATS, voicesIn, googleVoiceOn, voiceSample } from './voice.js';
 import * as gs from './gscript.js';
@@ -88,7 +87,7 @@ export function addMyRoutes(app) {
     }).join('');
     const prefs = (u.prefs || []).map((p, i) => `<li>${esc(p)} <form method="post" action="/my/pref/del" style="display:inline"><input type="hidden" name="i" value="${i}"><button class="gray" style="padding:2px 10px;font-size:13px">מחק</button></form></li>`).join('');
     const hist = historyFor(phone, 60).map((r) => `<div class="msg ${r.a ? 'bot' : 'me'}"><div class="time">${fmt(r.t)}</div>${esc(r.a || r.q)}</div>`).join('') || '<p>עדיין אין שיחות.</p>';
-    res.send(shell('האיזור האישי', `<div class="card"><h1>שלום, <span dir="ltr">${esc(show(phone))}</span></h1>${isDonor(phone) ? '<p class="ok">אתם מתומכי הקו. תודה!</p>' : ''}${flash}
+    res.send(shell('האיזור האישי', `<div class="card"><h1>שלום, <span dir="ltr">${esc(show(phone))}</span></h1>${flash}
 ${roleOf(phone) ? `<p><a href="/${roleOf(phone) === 'owner' ? 'admin' : 'staff'}">חזרה לניהול</a></p>` : ''}<form method="post" action="/my/logout"><button class="gray">יציאה</button></form></div>
 ${(() => {
       const g = users.getGScript(phone);
@@ -135,7 +134,7 @@ ${googleVoiceOn() ? `<p>קול העוזר: <select name="voice">${VOICE_CATS.map
 <p>אורך התשובות: <select name="length">${[['short', 'קצרות'], ['medium', 'בינוניות'], ['long', 'מפורטות']].map(([k, n]) => `<option value="${k}" ${((u.settings || {}).length || 'medium') === k ? 'selected' : ''}>${n}</option>`).join('')}</select></p><button>שמור הגדרות</button></form></div>
 <div class="card"><h2>קיצורי אתרים</h2><p>שם קצר לאתר שאתם נכנסים אליו הרבה. בקו: חיפוש ואתרים, ואז 4. או פשוט אומרים את השם בכניסה לאתר.</p><ul>${(u.shortcuts || []).map((s, i) => `<li><b>${esc(s.name)}</b>: <span dir="ltr">${esc(s.url)}</span> <form method="post" action="/my/shortcut/del" style="display:inline"><input type="hidden" name="i" value="${i}"><button class="gray" style="padding:2px 10px;font-size:13px">מחק</button></form></li>`).join('') || '<li>אין עדיין</li>'}</ul>
 <form method="post" action="/my/shortcut"><input name="name" placeholder="שם הקיצור, למשל: חדשות" required maxlength="60" style="width:100%"><input name="url" dir="ltr" placeholder="https://..." required style="width:100%"><button>הוסף קיצור</button></form></div>
-${isDonor(phone) ? '' : `<div class="card"><h2>תומכי הקו</h2><p>מי שתורם מפתח חינמי של Groq מקבל מענה מהיר בעדיפות, שאלות ללא הגבלה, תשובות מורחבות וזיכרון גדול. <a class="btn" href="/donate">להצטרפות</a></p></div>`}
+
 <div class="card"><h2>מה אפשר לבקש מהעוזר</h2><details><summary class="note">דוגמאות לדברים שאפשר לומר בשיחה (לחצו להצגה)</summary><ul>
 <li><b>מידע:</b> "מה מזג האוויר בירושלים", "מי היה הרמב״ם". אחרי התשובה אפשר לומר "תיכנס לראשון" או "מקורות".</li>
 <li><b>אתרים:</b> "תיכנס ל..." ואז לבקש מהעוזר לקרוא, לסכם או להיכנס לקישור.</li>
