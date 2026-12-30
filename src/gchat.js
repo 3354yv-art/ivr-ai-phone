@@ -67,11 +67,13 @@ export async function spaces(g, n = 9) {
   return Promise.all(
     list.map(async (s) => {
       let unread = false;
+      let lastRead = '';
       try {
         const rs = await get(g, `${CHAT}/users/me/${s.name}/spaceReadState`);
-        unread = !!s.lastActiveTime && Date.parse(s.lastActiveTime) > Date.parse(rs.lastReadTime || 0);
+        lastRead = rs.lastReadTime || '';
+        unread = !!s.lastActiveTime && Date.parse(s.lastActiveTime) > Date.parse(lastRead || 0);
       } catch { /* בלי מצב קריאה */ }
-      return { id: s.name, kind: s.spaceType === 'DIRECT_MESSAGE' ? 'dm' : 'group', name: await spaceName(g, s, mine), last: s.lastActiveTime || '', unread };
+      return { id: s.name, kind: s.spaceType === 'DIRECT_MESSAGE' ? 'dm' : 'group', name: await spaceName(g, s, mine), last: s.lastActiveTime || '', lastRead, unread };
     }),
   );
 }
@@ -108,9 +110,40 @@ export async function markRead(g, spaceId) {
   } catch { /* לא קריטי */ }
 }
 
+// ממתין להודעה חדשה מאדם אחר בשיחה (אחרי הזמן since), עד maxMs. מחזיר את ההודעות החדשות, או [] אם לא הגיע כלום
+export async function waitNew(g, spaceId, since, maxMs = 115000) {
+  const end = Date.now() + maxMs;
+  const t0 = Date.parse(since || 0) || 0;
+  while (Date.now() < end) {
+    const list = await messages(g, spaceId, 5);
+    const fresh = list.filter((m) => !m.self && Date.parse(m.t) > t0);
+    if (fresh.length) return fresh;
+    await new Promise((r) => setTimeout(r, globalThis.__gscript ? 50 : 5000));
+  }
+  return [];
+}
+
+// שיחה פרטית עם איש קשר לפי שם: מוצאים את המייל שלו באנשי הקשר, ואז את השיחה איתו
+export async function findDm(g, name) {
+  const q = String(name || '').replace(/^(עם |ל|את )/, '').trim();
+  if (!q) return null;
+  let person;
+  try {
+    const x = await get(g, `${PEOPLE}/people:searchContacts?readMask=names,emailAddresses&query=${encodeURIComponent(q)}`);
+    person = (x.results || []).map((h) => h.person).find((p) => p?.emailAddresses?.length);
+  } catch {
+    return null;
+  }
+  if (!person) return null;
+  const email = person.emailAddresses[0].value;
+  const r = await api(g, 'get', `${CHAT}/spaces:findDirectMessage?name=${encodeURIComponent(`users/${email}`)}`);
+  if (!r || r.status >= 400 || !r.data?.name) return null;
+  return { id: r.data.name, kind: 'dm', name: person.names?.[0]?.displayName || q, last: r.data.lastActiveTime || '', lastRead: '', unread: false };
+}
+
 // מוצא שיחה לפי שם שנאמר ("דוד", "הקבוצה של העבודה")
 export function findByName(list, name) {
-  const q = String(name || '').replace(/^(ה|ל|של )/, '').trim();
+  const q = String(name || '').replace(/^(עם |את |של |ה|ל)/, '').trim();
   if (!q) return null;
   return list.find((s) => s.name === q) || list.find((s) => s.name.includes(q) || q.includes(s.name)) || null;
 }

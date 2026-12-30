@@ -1947,6 +1947,71 @@ async function tzintukSettings(call) {
 // ---------- גוגל צ'אט ----------
 const chatErr = (e) => (e.code === 'scope' ? 'הצ׳אט עוד לא מאושר בחשבון שלך. צריך לפתוח שוב את קישור החיבור ולאשר את ההרשאות החדשות. אפשר לקבל קישור חדש מהתפריט הראשי: איזור אישי בהקשה 6, ואז 2 ו-1' : `לא הצלחתי לגשת לצ׳אט: ${String(e.message).slice(0, 80)}`);
 
+// ---------- גוגל צ'אט בטלפון ----------
+// נכנסים, ואם יש חדש הוא מוקרא מיד: רק ההודעות שעוד לא נשמעו, מקובצות לפי מי שכתב, עם "לפני כמה זמן".
+// אחרי זה: מענה בדיבור, תשובה מוכנה, השיחה החדשה הבאה, או לחכות לתשובה בקו (כמו שיחה חיה).
+const jlmDay = (d) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem' }).format(d);
+const jlmTime = (d) => new Intl.DateTimeFormat('he-IL', { timeZone: 'Asia/Jerusalem', hour: '2-digit', minute: '2-digit' }).format(d);
+function chatAgo(t) {
+  const d = new Date(t);
+  if (!t || isNaN(d)) return '';
+  const min = Math.round((Date.now() - d) / 60000);
+  if (min < 1) return 'עכשיו';
+  if (min < 60) return min === 1 ? 'לפני דקה' : `לפני ${min} דקות`;
+  if (jlmDay(d) === jlmDay(new Date())) return `היום ב-${jlmTime(d)}`;
+  if (jlmDay(d) === jlmDay(new Date(Date.now() - 86400000))) return `אתמול ב-${jlmTime(d)}`;
+  return `ב-${new Intl.DateTimeFormat('he-IL', { timeZone: 'Asia/Jerusalem', day: 'numeric', month: 'numeric' }).format(d)}`;
+}
+// טקסט של הודעה כמו שנוח לשמוע: בלי קישורים ארוכים, בלי סמלונים
+function chatText(t) {
+  let x = String(t || '')
+    .replace(/https?:\/\/\S+/g, ' קישור ')
+    .replace(/[\p{Extended_Pictographic}\u{1F3FB}-\u{1F3FF}\uFE0F\u200D]/gu, ' ')
+    .replace(/[*_~`]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (x.length > 600) x = `${x.slice(0, 600)}, וההודעה ממשיכה`;
+  return x || 'הודעה בלי טקסט';
+}
+// הודעות רצופות של אותו אדם מוקראות יחד: "שמעון לוי, לפני 3 דקות: מתי נפגשים. ואיפה?"
+function spokenChat(ms) {
+  const groups = [];
+  for (const m of ms) {
+    const who = m.self ? 'אתה' : m.who;
+    const g = groups[groups.length - 1];
+    if (g && g.who === who && Date.parse(m.t) - Date.parse(g.last) < 30 * 60000) {
+      g.parts.push(chatText(m.text));
+      g.last = m.t;
+    } else groups.push({ who, t: m.t, last: m.t, parts: [chatText(m.text)] });
+  }
+  return groups.map((g) => `${g.who}${chatAgo(g.t) ? `, ${chatAgo(g.t)}` : ''}: ${g.parts.join('. ')}`).join('. ');
+}
+const newestT = (ms) => ms.reduce((a, m) => (Date.parse(m.t) > Date.parse(a || 0) ? m.t : a), '');
+
+// "תענה לו שאני מגיע" -> "אני מגיע". מחזיר את התוכן, או ריק אם נאמרה רק פקודה
+function replyFromVoice(t) {
+  const m = String(t || '').trim().match(/^(?:תענה|תכתוב|תשלח|תגיד|תמסור|תשיב)(?: ל?(?:ו|ה|הם|הן|כולם))?(?:\s*:)?\s+(.+)$/);
+  if (!m) return '';
+  let body = m[1].trim();
+  body = body.replace(/^ש(?=(?:אני|אנחנו|אתה|את |הוא|היא|זה|יש|אין|כן|לא |אגיע|אחזור|אתקשר|נדבר|נפגש|אבוא|תודה|הכל))/, '');
+  body = body.replace(/^(?:כי|ש)\s+/, '');
+  return body.length >= 2 ? body : '';
+}
+
+async function dictate(call, prompt = 'דברו אחרי הצליל, וסולמית בסוף') {
+  for (let k = 0; k < 3; k++) {
+    const text = await listen(call, prompt, 90, null);
+    if (!text) {
+      await speak(call, 'לא שמעתי דבר');
+      return null;
+    }
+    const ok = await ask(call, `${text}. לשלוח 1, מחדש 2, ביטול 0`, [0, 1, 2], { sec_wait: 10, allow_empty: true, empty_val: '0' });
+    if (ok === '1') return text;
+    if (ok !== '2') return null;
+  }
+  return null;
+}
+
 async function chatGoogleMode(call) {
   call.noLog = true;
   try {
@@ -1955,6 +2020,7 @@ async function chatGoogleMode(call) {
       await speak(call, 'כדי להשתמש בצ׳אט צריך לחבר את חשבון הגוגל. נחבר אותו עכשיו');
       return connectGoogleFlow(call);
     }
+    let first = true;
     while (true) {
       let list;
       try {
@@ -1965,46 +2031,150 @@ async function chatGoogleMode(call) {
       }
       alerts.chatSeen(users.normPhone(call.phone));
       if (!list.length) return speak(call, 'אין עדיין שיחות בצ׳אט');
-      const nu = list.filter((x) => x.unread).length;
-      const c = await call.read([await say(call, `${list.map((x, i) => `${x.name}${x.unread ? ', חדש' : ''}, ${i + 1}`).join('. ')}. חזרה, 0`)], 'tap', { max_digits: 1, min_digits: 1, sec_wait: 9, digits_allowed: [0, ...list.map((_, i) => i + 1)], allow_empty: true, empty_val: '0' });
-      const sp = list[Number(c) - 1];
-      if (!sp) return;
-      await chatSpace(call, g, sp);
+      const fresh = list.filter((x) => x.unread);
+      // בכניסה: אם יש חדש, מקריאים אותו מיד, שיחה אחרי שיחה
+      if (first && fresh.length) {
+        first = false;
+        await speak(call, fresh.length === 1 ? `הודעה חדשה מ${fresh[0].name}` : `${fresh.length} שיחות חדשות: ${fresh.map((x) => x.name).join(', ')}`);
+        for (let i = 0; i < fresh.length; i++) {
+          const r = await chatSpace(call, g, fresh[i]);
+          if (r !== 'next') break;
+          if (i === fresh.length - 1) await speak(call, 'אין עוד שיחות חדשות');
+        }
+        continue;
+      }
+      const head = first ? 'אין הודעות חדשות. ' : '';
+      first = false;
+      const order = [...fresh, ...list.filter((x) => !x.unread)].slice(0, 8);
+      const c = await call.read([await say(call, `${head}${order.map((x, i) => `${x.name}${x.unread ? ', חדש' : ''}, ${i + 1}`).join('. ')}. שיחה לפי שם 9, חזרה 0`)], 'tap', { max_digits: 1, min_digits: 1, sec_wait: 9, digits_allowed: [0, 9, ...order.map((_, i) => i + 1)], allow_empty: true, empty_val: '0' });
+      if (c === '9') {
+        const name = await listen(call, 'עם מי?', 8, null);
+        if (!name) {
+          await speak(call, 'לא שמעתי');
+          continue;
+        }
+        let sp = gchat.findByName(list, name);
+        if (!sp) {
+          try {
+            sp = await waitFor(call, gchat.findDm(g, name));
+          } catch (e) {
+            if (isControl(e)) throw e;
+          }
+        }
+        if (!sp) {
+          await speak(call, `לא מצאתי שיחה עם ${name}`);
+          continue;
+        }
+        await chatSpace(call, g, sp, { intro: true });
+        continue;
+      }
+      let idx = Number(c) - 1;
+      if (!order[idx]) return;
+      // "הבאה" ממשיכה לשיחה הבאה ברשימה
+      while (order[idx] && (await chatSpace(call, g, order[idx], { intro: true })) === 'next') idx++;
     }
   } finally {
     call.noLog = false;
   }
 }
 
-async function chatSpace(call, g, sp) {
+// שיחה אחת. מחזיר 'next' (לשיחה הבאה) או 'back' (לרשימה)
+async function chatSpace(call, g, sp, { intro = false } = {}) {
   let n = 5;
-  while (true) {
-    let ms;
+  let read = true; // להקריא בתחילת הסיבוב
+  let onlyNew = !!sp.unread;
+  let seen = ''; // הזמן של ההודעה האחרונה ששמענו
+  let prefix = '';
+  const MENU = 'מענה 1, תשובה מוכנה 2, שוב 3, קודמות 4, הבאה 5, לחכות לתשובה 6, פקודה קולית 9, חזרה 0';
+  const sendText = async (text) => {
     try {
-      ms = await waitFor(call, gchat.messages(g, sp.id, n));
+      await waitFor(call, gchat.send(g, sp.id, text));
+      prefix = 'נשלח. ';
     } catch (e) {
       if (isControl(e)) throw e;
-      return speak(call, chatErr(e));
+      await speak(call, chatErr(e));
     }
-    gchat.markRead(g, sp.id);
-    await speak(call, ms.length ? ms.map((m) => `${m.self ? 'אתה כתבת' : `${m.who} כתב`}: ${m.text || 'הודעה בלי טקסט'}`).join('. ') : 'אין הודעות');
-    let c = await ask(call, 'תשובה 1, שוב 2, קודמות 3, פקודה קולית 9, חזרה 0', [0, 1, 2, 3, 9], { sec_wait: 8, allow_empty: true, empty_val: '0' });
-    if (c === '9') c = (await voicePick(call, [[/תענה|תשובה|להשיב|תכתוב|תשלח/, '1'], [/שוב|עוד פעם|תחזור/, '2'], [/קודמות|ישנות|לפני/, '3'], [/רשימה|שיחות|חזרה|די|יציאה/, '0']])) || '2';
-    if (c === '0') return;
-    if (c === '3') n = Math.min(n + 5, 25);
-    if (c === '1') {
-      const body = await composeBody(call, false);
-      if (!body?.text) {
-        await speak(call, 'בוטל, לא נשלח');
-        continue;
-      }
+  };
+  while (true) {
+    if (read) {
+      let ms;
       try {
-        await waitFor(call, gchat.send(g, sp.id, body.text));
-        await speak(call, 'נשלח');
+        ms = await waitFor(call, gchat.messages(g, sp.id, onlyNew ? 10 : n));
       } catch (e) {
         if (isControl(e)) throw e;
         await speak(call, chatErr(e));
+        return 'back';
       }
+      gchat.markRead(g, sp.id);
+      let txt;
+      const lastRead = Date.parse(sp.lastRead || 0);
+      const news = onlyNew ? ms.filter((m) => !m.self && Date.parse(m.t) > lastRead) : [];
+      if (news.length) txt = `${news.length === 1 ? '' : `${news.length} הודעות חדשות. `}${spokenChat(news)}`;
+      else txt = ms.length ? spokenChat(ms) : 'אין הודעות בשיחה';
+      const title = sp.kind === 'group' ? `בקבוצה ${sp.name}. ` : intro && !ms.some((m) => !m.self) ? `השיחה עם ${sp.name}. ` : '';
+      await speak(call, `${title}${txt}`);
+      seen = newestT(ms) || seen;
+      sp.unread = false;
+      onlyNew = false;
+      intro = false;
+      read = false;
+    }
+    let c = await ask(call, `${prefix}${MENU}`, [0, 1, 2, 3, 4, 5, 6, 9], { sec_wait: 8, allow_empty: true, empty_val: '0' });
+    prefix = '';
+    if (c === '9') {
+      const t = await listen(call, 'מה לעשות? למשל: תענה לו שאני בדרך', 15, null);
+      const body = replyFromVoice(t);
+      if (body) {
+        const ok = await ask(call, `${body}. לשלוח 1, ביטול 0`, [0, 1], { sec_wait: 8, allow_empty: true, empty_val: '0' });
+        if (ok === '1') await sendText(body);
+        else prefix = 'בוטל. ';
+        continue;
+      }
+      const hit = t && [
+        [/תענה|תשובה|להשיב|תכתוב|תשלח/, '1'],
+        [/מוכנה|מוכנות/, '2'],
+        [/שוב|עוד פעם|תחזור/, '3'],
+        [/קודמות|ישנות|קודם/, '4'],
+        [/הבאה|הבא|הלאה|אחרת/, '5'],
+        [/תחכה|לחכות|חכה|המתן/, '6'],
+        [/רשימה|שיחות|חזרה|די|יציאה/, '0'],
+      ].find(([re]) => re.test(t));
+      if (!hit) {
+        prefix = t ? `לא הבנתי: ${t}. ` : 'לא שמעתי. ';
+        continue;
+      }
+      c = hit[1];
+    }
+    if (c === '0') return 'back';
+    if (c === '5') return 'next';
+    if (c === '3') read = true;
+    if (c === '4') {
+      n = Math.min(n + 5, 25);
+      read = true;
+    }
+    if (c === '1') {
+      const text = await dictate(call);
+      if (text) await sendText(text);
+      else prefix = 'לא נשלח. ';
+    }
+    if (c === '2') {
+      const rp = repliesOf(call);
+      const k = await ask(call, `${rp.map((x, i) => `${x}, ${i + 1}`).join('. ')}. ביטול 0`, [0, 1, 2, 3, 4], { sec_wait: 9, allow_empty: true, empty_val: '0' });
+      if (rp[Number(k) - 1]) await sendText(rp[Number(k) - 1]);
+    }
+    if (c === '6') {
+      await speak(call, 'מחכה לתשובה, עד שתי דקות');
+      let fresh = [];
+      try {
+        fresh = await waitFor(call, gchat.waitNew(g, sp.id, seen || new Date().toISOString(), 115000), 125000);
+      } catch (e) {
+        if (isControl(e)) throw e;
+      }
+      if (fresh.length) {
+        gchat.markRead(g, sp.id);
+        seen = newestT(fresh);
+        await speak(call, spokenChat(fresh));
+      } else prefix = 'עדיין אין תשובה. ';
     }
   }
 }

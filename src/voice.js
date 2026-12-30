@@ -133,8 +133,8 @@ export async function synth(text, voice, rate) {
     voice: { languageCode: 'he-IL', name: voice },
     audioConfig: { audioEncoding: 'LINEAR16', sampleRateHertz: 8000, speakingRate: rate },
   };
-  const r = await fetch(`https://texttospeech.googleapis.com/v1/text:synthesize?key=${encodeURIComponent(cfg.googleCloudKey)}`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(6000),
+  const r = await fetch('https://texttospeech.googleapis.com/v1/text:synthesize', {
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': cfg.googleCloudKey }, body: JSON.stringify(body), signal: AbortSignal.timeout(6000),
   });
   if (!r.ok) throw new Error(`google tts ${r.status}: ${(await r.text()).slice(0, 120)}`);
   return Buffer.from((await r.json()).audioContent, 'base64');

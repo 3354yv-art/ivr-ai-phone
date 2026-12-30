@@ -276,6 +276,7 @@ check('התאמה אישית: נשמר מהאיזור האישי ומ"תזכור
     if (u.endsWith('/people/me?personFields=names')) return { status: 200, data: { resourceName: 'people/111' } };
     if (u.includes('/people/222')) return { status: 200, data: { names: [{ displayName: 'שמעון לוי' }] } };
     if (u.includes('chat.googleapis.com')) {
+      if (u.includes('spaces:findDirectMessage')) return { status: 200, data: { name: 'spaces/C' } };
       if (u.includes('/spaceReadState')) return { status: 200, data: { lastReadTime: '2020-01-01T00:00:00Z' } };
       if (u.includes('/spaces?')) return { status: 200, data: { spaces: [{ name: 'spaces/A', spaceType: 'DIRECT_MESSAGE', lastActiveTime: new Date().toISOString() }, { name: 'spaces/B', spaceType: 'SPACE', displayName: 'העבודה', lastActiveTime: '2021-01-01T00:00:00Z' }] } };
       if (u.includes('/members')) return { status: 200, data: { memberships: [{ member: { name: 'users/111' } }, { member: { name: 'users/222' } }] } };
@@ -299,11 +300,18 @@ check('התאמה אישית: נשמר מהאיזור האישי ומ"תזכור
   check('מיילים מתוך השיחה: הקראה, פתיחה ומענה', said(GM.transcript, 'פגישה מחר') && said(GM.transcript, 'נפגשים בשעה עשר') && said(GM.transcript, 'התשובה נשלחה'));
   const GS2 = await drive('callGs2', ['3', 'תחפש במיילים חשבונית', 'די', '0']);
   check('חיפוש במיילים', said(GS2.transcript, 'חברת חשמל') && said(GS2.transcript, 'החשבונית מצורפת'));
-  // גוגל צ'אט בתפריט: רשימת שיחות עם שמות, הקראה, ותשובה מוכנה
-  const CH = await drive('callCh', ['4', '1', '1', '1', '1', '0', '0', '0']);
-  check('צ׳אט: רשימת שיחות עם שם האדם והקבוצה, וסימון חדש', said(CH.transcript, 'שמעון לוי') && said(CH.transcript, 'העבודה') && said(CH.transcript, 'חדש'));
-  check('צ׳אט: הקראת הודעות לפי סדר, עם מי כתב', said(CH.transcript, 'שמעון לוי כתב, מתי נפגשים') && said(CH.transcript, 'אתה כתבת, שלום שמעון'));
-  check('צ׳אט: תשובה מוכנה נשלחה', (globalThis.__chatSent || []).includes('תודה, קיבלתי') && CH.used === CH.total && ended(CH.transcript));
+  // גוגל צ'אט בתפריט: בכניסה מוקרא מיד מה שחדש, תשובה מוכנה, המתנה לתשובה, והשיחה הבאה
+  const CH = await drive('callCh', ['4', '2', '1', '6', '5', '0', '0', '0']);
+  check('צ׳אט: בכניסה אומר כמה שיחות חדשות ומאיפה', said(CH.transcript, 'שיחות חדשות') && said(CH.transcript, 'שמעון לוי') && said(CH.transcript, 'העבודה'));
+  check('צ׳אט: מקריא רק את החדש, עם מי כתב ומתי', said(CH.transcript, 'שמעון לוי, עכשיו') && said(CH.transcript, 'מתי נפגשים') && !said(CH.transcript, 'שלום שמעון'));
+  check('צ׳אט: תשובה מוכנה נשלחה, ואחרי זה "נשלח" בלי להקריא הכל מחדש', (globalThis.__chatSent || []).includes('תודה, קיבלתי') && said(CH.transcript, 'נשלח'));
+  check('צ׳אט: מחכה לתשובה ועובר לשיחה הבאה', said(CH.transcript, 'מחכה לתשובה') && said(CH.transcript, 'בקבוצה העבודה') && CH.used === CH.total && ended(CH.transcript));
+  // תשובה בפקודה קולית אחת: "תענה לו שאני מגיע"
+  const CV = await drive('callCv', ['4', '9', 'תענה לו שאני מגיע בעוד חמש דקות', '1', '0', '0', '0']);
+  check('צ׳אט: "תענה לו ש..." שולח את התוכן אחרי אישור', (globalThis.__chatSent || []).includes('אני מגיע בעוד חמש דקות') && CV.used === CV.total && ended(CV.transcript));
+  // פתיחת שיחה לפי שם של איש קשר
+  const CN = await drive('callCn', ['4', '0', '9', 'דוד', '3', '0', '0', '0']);
+  check('צ׳אט: פתיחת שיחה לפי שם מאנשי הקשר', said(CN.transcript, 'שיחה לפי שם') && !said(CN.transcript, 'לא מצאתי שיחה') && CN.transcript.filter((l) => l.includes('מתי נפגשים')).length >= 3 && CN.used === CN.total && ended(CN.transcript));
   // מענה למייל עם ההקלטה עצמה כקובץ מצורף
   const MA = await drive('callMa', ['1', '2', '3', 'הקלטה', '3', '3', '0']);
   const au = (globalThis.__audioSent || []).find((x) => x.action === 'replyAudio');

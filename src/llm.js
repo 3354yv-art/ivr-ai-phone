@@ -208,21 +208,24 @@ export function cleanTranscript(t) {
   return s;
 }
 
-// זיהוי דיבור של גוגל קלאוד (אם הוגדר מפתח): מדויק מאוד בעברית
+// זיהוי דיבור של גוגל קלאוד (אם הוגדר מפתח): מדויק מאוד בעברית.
+// מפתח שמותר רק לקולות מקבל 403: אז מפסיקים לנסות ל-6 שעות, כדי לא לעכב כל הקשבה
+let sttGoogleOffUntil = 0;
 async function sttGoogle(wav) {
-  const r = await fetch(`https://speech.googleapis.com/v1/speech:recognize?key=${encodeURIComponent(cfg.googleCloudKey)}`, {
+  const r = await fetch('https://speech.googleapis.com/v1/speech:recognize', {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', 'x-goog-api-key': cfg.googleCloudKey },
     body: JSON.stringify({ config: { languageCode: 'he-IL', enableAutomaticPunctuation: true, model: 'default' }, audio: { content: Buffer.from(wav).toString('base64') } }),
     signal: AbortSignal.timeout(6000),
   });
+  if (r.status === 403 || r.status === 401) sttGoogleOffUntil = Date.now() + 6 * 3600_000;
   if (!r.ok) throw new Error(`google stt ${r.status}: ${(await r.text()).slice(0, 120)}`);
   const j = await r.json();
   return (j.results || []).map((x) => x.alternatives?.[0]?.transcript || '').join(' ').trim();
 }
 
 const STT = {
-  google: { on: () => !!cfg.googleCloudKey, call: (w) => sttGoogle(w) },
+  google: { on: () => !!cfg.googleCloudKey && Date.now() > sttGoogleOffUntil, call: (w) => sttGoogle(w) },
   groq: {
     on: () => allKeys().length > 0,
     call: (w) => withKeys((k) => sttOpenaiStyle('https://api.groq.com/openai/v1', k, cfg.groqSttModel, w)),
@@ -247,6 +250,6 @@ const STT = {
 };
 
 export async function transcribeChain(wav) {
-  const chain = cfg.googleCloudKey && !cfg.sttChain.includes('google') ? ['google', ...cfg.sttChain] : cfg.sttChain;
+  const chain = cfg.googleCloudKey && Date.now() > sttGoogleOffUntil && !cfg.sttChain.includes('google') ? ['google', ...cfg.sttChain] : cfg.sttChain;
   return cleanTranscript(await hedged(chain.filter((n) => STT[n]?.on()), (n) => STT[n].call(wav)));
 }

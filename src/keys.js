@@ -66,21 +66,22 @@ const TESTS = {
   groq: (k) => ok('https://api.groq.com/openai/v1/models', { headers: { authorization: `Bearer ${k}` } }),
   cerebras: (k) => ok('https://api.cerebras.ai/v1/models', { headers: { authorization: `Bearer ${k}` } }),
   gemini: (k) => ok('https://generativelanguage.googleapis.com/v1beta/models?pageSize=1', { headers: { 'x-goog-api-key': k } }),
-  gcloud: (k) => ok(`https://texttospeech.googleapis.com/v1/voices?languageCode=he-IL&key=${encodeURIComponent(k)}`),
+  gcloud: (k) => ok('https://texttospeech.googleapis.com/v1/voices?languageCode=he-IL', { headers: { 'x-goog-api-key': k } }),
 };
 
 // איזה סוגים מתאימים למפתח לפי הצורה שלו
 function guess(key) {
   if (/^gsk_/.test(key)) return ['groq'];
   if (/^csk-/.test(key)) return ['cerebras'];
-  if (/^AIza[\w-]{30,}$/.test(key)) return ['gemini', 'gcloud'];
+  // מפתחות גוגל: הישנים מתחילים ב-AIza, והחדשים של AI Studio ב-AQ.
+  if (/^AIza[\w-]{30,}$/.test(key) || /^AQ\.[\w.-]{20,}$/.test(key)) return ['gemini', 'gcloud'];
   return [];
 }
 
 // מוסיף מפתחות מטקסט חופשי (שורה לכל מפתח, או מופרדים בפסיקים). כל מפתח נבדק לפני שמירה
 export async function addKeys(text, kind = 'auto') {
   load();
-  const found = [...new Set(String(text || '').split(/[\s,;]+/).map((x) => x.trim()).filter((x) => x.length >= 20 && x.length <= 200 && /^[\w-]+$/.test(x)))];
+  const found = [...new Set(String(text || '').split(/[\s,;]+/).map((x) => x.trim()).filter((x) => x.length >= 20 && x.length <= 200 && /^[\w.-]+$/.test(x)))];
   const res = { added: [], dup: 0, bad: 0 };
   for (const key of found.slice(0, 200)) {
     const kinds = kind === 'auto' ? guess(key) : KINDS[kind] ? [kind] : [];
