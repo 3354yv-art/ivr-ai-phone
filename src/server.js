@@ -1693,12 +1693,20 @@ async function mailModeInner(call, ready = null) {
     return;
   }
   await speak(call, msgs.length === 1 ? 'מייל חדש אחד' : `${msgs.length} מיילים חדשים`);
+  let fullMenu = true;
   for (let i = 0; i < msgs.length; i++) {
     const m = msgs[i];
     let stay = true;
+    // מייל קצר מוקרא מיד עם הכותרת (אפשר להקיש באמצע כדי לדלג). מייל ארוך: קודם שואלים
+    const body = spokenEmoji(m.text || '').trim();
+    const short = body.length > 0 && body.length <= 500;
+    let intro = `${i + 1}, מ${m.from}, ${spokenEmoji(m.subject)}. ${short ? `${body}. ` : body ? 'מייל ארוך, לסיכום 4. ' : ''}`;
+    if (short) prov.markRead(m.uid).catch(() => {});
     while (stay) {
-      const long = String(m.text || '').length > 900;
-      let c = await ask(call, `${i + 1}, מ${m.from}, ${spokenEmoji(m.subject)}. ${long ? 'מייל ארוך. ' : ''}שמיעה 1, מענה 2, הבא 3, סיכום 4, מייל חדש 7, פקודה קולית 9, תפריט 0`, [0, 1, 2, 3, 4, 7, 9], { sec_wait: 8, allow_empty: true, empty_val: '3' });
+      const menu = fullMenu ? `מענה 2, הבא 3, ${short ? 'שוב 1' : 'שמיעה 1'}, סיכום 4, מייל חדש 7, פקודה קולית 9, תפריט 0` : 'מענה 2, הבא 3';
+      fullMenu = false;
+      let c = await ask(call, `${intro}${menu}`, [0, 1, 2, 3, 4, 7, 9], { sec_wait: 8, allow_empty: true, empty_val: '3' });
+      intro = '';
       if (c === '9') c = (await voicePick(call, [[/סכם|סיכום|בקצרה/, '4'], [/תקריא|תשמיע|שמיעה|מה כתוב/, '1'], [/תענה|תשובה|להשיב|מענה/, '2'], [/הבא|הבאה|דלג|תמשיך/, '3'], [/חדש|תשלח|לכתוב/, '7'], [/תפריט|יציאה|די|חזרה/, '0']])) || '';
       if (c === '0') return;
       if (c === '4') {
@@ -1708,7 +1716,8 @@ async function mailModeInner(call, ready = null) {
         await speak(call, spokenEmoji(m.text) || 'ההודעה ריקה');
         prov.markRead(m.uid).catch(() => {});
       } else if (c === '2') {
-        await replyFlow(call, prov, m);
+        // אחרי שענו, ממשיכים למייל הבא
+        if (await replyFlow(call, prov, m)) stay = false;
       } else if (c === '7') {
         await composeFlow(call);
       } else {
@@ -1770,6 +1779,7 @@ async function replyFlow(call, prov, m) {
   } else await waitFor(call, prov.sendReply(m, body.text));
   prov.markRead(m.uid).catch(() => {});
   await speak(call, 'נשלח');
+  return true;
 }
 
 // מייל חדש: כתובת בהקשה או איש קשר בדיבור, נושא בדיבור, ותוכן בכל אחת מהדרכים
@@ -2156,7 +2166,10 @@ async function chatSpace(call, g, sp, { intro = false } = {}) {
       intro = false;
       read = false;
     }
-    let c = await ask(call, `${prefix}${MENU}`, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], { sec_wait: 8, allow_empty: true, empty_val: '0' });
+    // את כל האפשרויות שומעים פעם אחת בשיחה. אחר כך רק מה שמתאים עכשיו (שאר המקשים עובדים כרגיל)
+    const menu = !call.chatMenuHeard ? MENU : prefix === 'נשלח. ' ? 'לחכות לתשובה 6, הבא 5, חזרה 0' : 'מענה 1, הבא 5, חזרה 0';
+    call.chatMenuHeard = true;
+    let c = await ask(call, `${prefix}${menu}`, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], { sec_wait: 8, allow_empty: true, empty_val: '0' });
     prefix = '';
     if (c === '9') {
       const t = await listen(call, 'מה לעשות? למשל: תענה לו שאני בדרך', 15, null);
@@ -2623,14 +2636,24 @@ async function handlerInner(call) {
     const nm = users.nameOf(call.phone);
     const hello = first ? `שלום${nm ? ` ${nm}` : ''}. ` : '';
     const news = first ? newsLine(call) : '';
-    let d = await ask(call, `${hello}${news}שמיעת מיילים, 1. סיכום מהיר, 2. העוזר, 3. צ׳אט, 4. חיפוש ואתרים, 5. הגדרות, 6. פקודה קולית, 9. יציאה, 0`, [0, 1, 2, 3, 4, 5, 6, 9], { sec_wait: 6, allow_empty: true, empty_val: 'E' });
+    let d = await ask(call, `${hello}${news}מיילים 1, סיכום 2, העוזר 3, צ׳אט 4, חיפוש 5, הגדרות 6, דיבור 9, יציאה 0`, [0, 1, 2, 3, 4, 5, 6, 9], { sec_wait: 6, allow_empty: true, empty_val: 'E' });
+    // לא הקישו כלום בפעם הראשונה? אפשר פשוט לדבר
+    const spoke = d === 'E' && silent === 0;
+    if (spoke) d = '9';
     if (d === '9') {
       // פקודה קולית מהתפריט הראשי: מייל וצ'אט ישר, וכל דבר אחר עובר לעוזר שמבצע פעולות
-      const t = await listen(call, 'אמרו מה לעשות. למשל: תקריא לי את המיילים, או תכתוב לדוד בצ׳אט שאני מאחר', 15, null);
-      if (!t) continue;
-      if (/^(מייל|מיילים|תיבת הדואר)[.!? ]*$/.test(t)) d = '1';
-      else if (/^(צ׳?'?אט|צאט|צ'אטים|צאטים)[.!? ]*$/.test(t)) d = '4';
+      const t = await listen(call, spoke ? 'אפשר גם פשוט לומר מה לעשות' : 'אמרו מה לעשות. למשל: תקריא לי את המיילים, או תכתוב לדוד בצ׳אט שאני מאחר', spoke ? 8 : 15, null);
+      if (!t) {
+        if (spoke) silent++;
+        first = false;
+        continue;
+      }
+      silent = 0;
+      if (/^(מייל|מיילים|תיבת הדואר|תקריא (לי )?(את )?(ה)?מיילים|מה חדש במייל)[.!? ]*$/.test(t)) d = '1';
+      else if (/^(צ׳?'?אט|צאט|צ'אטים|צאטים|(תקריא|תפתח) (לי )?(את )?(ה)?צ׳?'?אט(ים)?)[.!? ]*$/.test(t)) d = '4';
       else if (/^(סיכום|תסכם|מה חשוב|מה דחוף)/.test(t)) d = '2';
+      else if (/^(הגדרות|איזור אישי|אזור אישי)[.!? ]*$/.test(t)) d = '6';
+      else if (/^(להתראות|ביי|יציאה|לנתק|תנתק)[.!? ]*$/.test(t)) d = '0';
       else {
         try {
           await chatMode(call, { first: t });
@@ -2846,10 +2869,14 @@ function addWebRoutes(app) {
     if (!cfg.gsWebApp) return res.status(503).send(page('עוד לא מוכן', '<p>החיבור לגוגל עוד לא הוגדר בקו.</p>'));
     const k = users.normPhone(raw);
     const code = users.webLinkCode(k);
-    const link = `${cfg.gsWebApp}?phone=${encodeURIComponent(k)}&code=${encodeURIComponent(code)}`;
+    const link = `${cfg.gsWebApp}?phone=${encodeURIComponent(k)}&code=${encodeURIComponent(code)}&hl=iw`;
     res.set({ 'cache-control': 'no-store', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer' }).send(page('כמעט סיימנו', `<p>לוחצים על הכפתור, בוחרים את חשבון הגוגל ומאשרים.</p>
 <a class="btn" href="${esc(link)}" rel="noreferrer">חבר את חשבון הגוגל</a>
-<p style="font-size:15px;color:#555;margin-top:18px">אם גוגל כותבת <b>"Google לא אימתה את האפליקציה"</b>: לוחצים <b>"מתקדם"</b>, אחר כך <b>"מעבר אל..."</b>, ובסוף <b>"אישור"</b>.</p>
+<div style="font-size:15px;color:#444;margin-top:18px;text-align:right;line-height:1.7;background:#f7f9fc;border-radius:10px;padding:12px 14px">
+<b>אם גוגל מציגה מסך אזהרה</b> (לפעמים באנגלית), זה תקין. לוחצים לפי הסדר:<br>
+1. <b>מתקדם</b> <span dir="ltr" style="color:#777">(Advanced)</span><br>
+2. <b>מעבר אל העוזר החכם בטלפון</b> <span dir="ltr" style="color:#777">(Go to ...)</span><br>
+3. <b>המשך</b> או <b>אישור</b> <span dir="ltr" style="color:#777">(Continue / Allow)</span></div>
 <p style="font-size:15px;color:#555">בפעם הבאה שתתקשרו לקו מהמספר <span dir="ltr">${esc(raw)}</span>, הקו ישאל פעם אחת אם זה אתם. מקישים 1, וזהו. ככה אף אחד אחר לא יכול לחבר חשבון למספר שלכם.</p>`));
   });
   app.get('/connect', (req, res) => {

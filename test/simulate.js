@@ -45,6 +45,11 @@ let failures = 0;
 const check = (name, ok) => { console.log((ok ? 'עבר  ' : 'נכשל ') + name); if (!ok) failures++; };
 
 async function drive(callId, script, phone = '0501234567') {
+  const __r = await drive0(callId, script, phone);
+  if (process.env.DUMP && process.env.DUMP.split(',').includes(callId)) console.log(`\n=== ${callId}\n` + __r.transcript.map((l) => '  ' + l.replace(/^read=/, '').replace(/=val_\d+.*$/, '').slice(0, 400)).join('\n'));
+  return __r;
+}
+async function drive0(callId, script, phone = '0501234567') {
   globalThis.__mockSpeech = [];
   let si = 0;
   const transcript = [];
@@ -107,7 +112,7 @@ const bad = await fetch(`${root}/auth/google/callback?code=mock&state=bogus`);
 check('state לא מוכר נדחה', bad.status === 400);
 
 // ---- שיחה ב: עכשיו המייל עובד ישירות ----
-const B = await drive('callB', ['1', '1', '2', '2', 'תודה רבה', '1', '3', '3', '0']);
+const B = await drive('callB', ['1', '1', '2', '2', 'תודה רבה', '1', '3', '0']);
 check('שיחה ב: המייל עובד ללא הרשמה נוספת', B.used === B.total && ended(B.transcript) && said(B.transcript, '2 מיילים חדשים'));
 check('שיחה ב: תשובה נשלחה דרך הג׳ימייל', (globalThis.__mockSent || []).some((x) => x.via === 'gmail' && x.body === 'תודה רבה'));
 
@@ -356,7 +361,7 @@ check('התאמה אישית: נשמר מהאיזור האישי ומ"תזכור
   const CN = await drive('callCn', ['4', '0', '9', 'דוד', '3', '0', '0', '0']);
   check('צ׳אט: פתיחת שיחה לפי שם מאנשי הקשר', said(CN.transcript, 'שיחה לפי שם') && !said(CN.transcript, 'לא מצאתי שיחה') && CN.transcript.filter((l) => l.includes('מתי נפגשים')).length >= 3 && CN.used === CN.total && ended(CN.transcript));
   // מענה למייל עם ההקלטה עצמה כקובץ מצורף
-  const MA = await drive('callMa', ['1', '2', '3', 'הקלטה', '3', '3', '0']);
+  const MA = await drive('callMa', ['1', '2', '3', 'הקלטה', '3', '0']);
   const au = (globalThis.__audioSent || []).find((x) => x.action === 'replyAudio');
   check('מייל: מענה בהקלטה מצורפת', au?.id === 'm1' && Buffer.from(au.b64, 'base64').toString() === 'RIFF-mock' && said(MA.transcript, 'נשלח') && MA.used === MA.total);
   // מייל חדש בהקשת כתובת ודיבור שהופך לטקסט
@@ -366,10 +371,14 @@ check('התאמה אישית: נשמר מהאיזור האישי ומ"תזכור
   // עוזר AI שמבצע פעולות בצ'אט
   const CA = await drive('callCa', ['3', 'מה יש לי בצאט', 'תקריא את הצאט עם שמעון', 'תשלח בצאט לשמעון אני בדרך', '1', 'די', '0']);
   check('עוזר AI: רשימת צ׳אטים, הקראה ושליחה אחרי אישור', said(CA.transcript, 'שמעון לוי') && said(CA.transcript, 'מתי נפגשים') && (globalThis.__chatSent || []).includes('אני בדרך'));
+  check('מייל: מייל קצר מוקרא מיד עם הכותרת, ואחרי מענה עוברים לבא', said(MA.transcript, 'נפגשים בשעה עשר') && MA.transcript.filter((l) => l.includes('פגישה מחר')).length === 1);
+  const SL = await drive('callSl', ['E', 'תקריא לי את המיילים', '3', '3', '0']);
+  check('תפריט ראשי: בלי הקשה אפשר פשוט לדבר', said(SL.transcript, 'אפשר גם פשוט לומר') && said(SL.transcript, 'מיילים חדשים') && SL.used === SL.total && ended(SL.transcript));
+  check('צ׳אט: אחרי הפעם הראשונה התפריט קצר, ואחרי שליחה מציע לחכות לתשובה', said(CH.transcript, 'נשלח, לחכות לתשובה 6') && CH.transcript.filter((l) => l.includes('סמלון 8')).length === 1);
   // סיכום AI של מייל, ופקודה קולית בתפריט המייל
   const SU = await drive('callSu', ['1', '4', '3', '3', '0']);
   check('מייל: סיכום קצר', said(SU.transcript, 'בקצרה') && SU.used === SU.total);
-  const VC = await drive('callVc', ['1', '9', 'תענה לו', '1', '2', '3', '3', '0']);
+  const VC = await drive('callVc', ['1', '9', 'תענה לו', '1', '2', '3', '0']);
   check('מייל: פקודה קולית "תענה" ותשובה מוכנה', said(VC.transcript, 'נשלח') && VC.used === VC.total && ended(VC.transcript));
   // פקודה קולית מהתפריט הראשי עוברת לעוזר שמבצע פעולות
   const MV = await drive('callMv', ['9', 'תקריא לי את המיילים החדשים', 'די', '0']);
