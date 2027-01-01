@@ -541,6 +541,13 @@ check('קובץ המשתמשים נשמר בהרשאות 600', (fs.statSync(file
   await fetch(`${root}/admin/chat`, form({ text: 'הוראה: ענה תמיד בקצרה' }));
   const ch = await get('/admin/chat');
   check('ניהול: שיחה עם ה-AI עונה ומוסיפה הוראה', ch.includes('הבנתי') && ch.includes('נוספה הוראה') && (await get('/admin/rules')).includes('ענה תמיד בקצרה'));
+  const kp0 = await get('/admin/keys');
+  const kpSave = await fetch(`${root}/admin/keys`, form({ keys: 'gsk_good7777777777777777777777' })).then((r) => r.text());
+  const kp1 = await get('/admin/keys');
+  const kpAnon = await fetch(`${root}/admin/keys`).then((r) => r.text());
+  check('ניהול: דף מפתחות וקולות למנהל, שומר מפתח ומציג רק את הסוף', kp0.includes('מפתחות וקולות') && kpSave.includes('נשמר') && kp1.includes('…7777') && !kp1.includes('gsk_good7777777777777777777777') && !kpAnon.includes('…7777'));
+  await fetch(`${root}/admin/keys/del`, form({ kind: 'groq', tail: '7777' }));
+  check('ניהול: מחיקת מפתח מהדף', !(await get('/admin/keys')).includes('…7777'));
   const noAuth = await fetch(`${root}/admin/p/501234567`);
   check('ניהול: תיק לא נפתח בלי כניסה', !(await noAuth.text()).includes('msg bot'));
   const blk = await fetch(`${root}/admin/block`, form({ p: '0501234567', back: '1', reason: 'חיפושים לא ראויים', d: 'week' }));

@@ -63,9 +63,9 @@ export function addHomeRoutes(app) {
   });
 
   app.get('/register', (req, res) => {
-    const e = { code: 'הקוד שגוי או שפג תוקפו. בקשו קוד חדש בקו (4 ואז 7)', taken: 'שם המשתמש תפוס, בחרו שם אחר', invalid: 'שם משתמש צריך להיות 2 עד 30 תווים, ולא רק ספרות', pw: 'הסיסמאות לא זהות או קצרות מ-6 תווים', phone: 'מספר טלפון לא תקין', many: 'יותר מדי ניסיונות, נסו שוב מאוחר יותר' }[req.query.e] || '';
+    const e = { code: 'הקוד שגוי או שפג תוקפו. בקשו קוד חדש בקו (6 ואז 7)', taken: 'שם המשתמש תפוס, בחרו שם אחר', invalid: 'שם משתמש צריך להיות 2 עד 30 תווים, ולא רק ספרות', pw: 'הסיסמאות לא זהות או קצרות מ-6 תווים', phone: 'מספר טלפון לא תקין', many: 'יותר מדי ניסיונות, נסו שוב מאוחר יותר' }[req.query.e] || '';
     res.set('cache-control', 'no-store').send(page('הרשמה', `<h1 style="margin-top:0">הרשמה</h1>${e ? `<p class="err">${e}</p>` : ''}
-<p class="note">כדי לוודא שהמספר שלכם, מתקשרים לקו, מקישים 4 (איזור אישי) ואז 7. הקו מקריא קוד בן 6 ספרות.</p>
+<p class="note">כדי לוודא שהמספר שלכם, מתקשרים לקו, מקישים 6 (הגדרות) ואז 7. הקו מקריא קוד בן 6 ספרות.</p>
 <form method="post" action="/register"><input name="phone" inputmode="tel" placeholder="מספר הטלפון שממנו מתקשרים לקו" required>
 <input name="code" inputmode="numeric" maxlength="6" placeholder="הקוד מהקו" required autocomplete="one-time-code">
 <input name="user" placeholder="בחרו שם משתמש" autocomplete="username" required maxlength="30">

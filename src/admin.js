@@ -7,6 +7,7 @@ import { poolList, removeByTail } from './pool.js';
 import { listRules, addRule, removeRule, getSetting, setSetting } from './rules.js';
 import { adminChat } from './ai.js';
 import { keyStats } from './llm.js';
+import { KINDS, keysOf, listKeys, addKeys, removeKey } from './keys.js';
 import { Forum, FORUMS, dropForum } from './nodebb.js';
 import { setSiteAccount, removeSiteAccount, siteAccounts, checkWebPassword } from './users.js';
 
@@ -215,7 +216,7 @@ button,.btn{background:#1a73e8;color:#fff;border:0;border-radius:6px;padding:8px
 const fmt = (t) => new Date(t).toLocaleString('he-IL', { timeZone: 'Asia/Jerusalem' });
 const fmtTime = (t) => new Date(t).toLocaleTimeString('he-IL', { timeZone: 'Asia/Jerusalem', hour: '2-digit', minute: '2-digit' });
 const fmtDay = (t) => new Date(t).toLocaleDateString('he-IL', { timeZone: 'Asia/Jerusalem', weekday: 'long', day: 'numeric', month: 'numeric', year: 'numeric' });
-const navOwner = '<div class="card nav"><a href="/admin">תיקים</a><a href="/admin/live">שיחות אחרונות</a><a href="/admin/rules">הוראות ל-AI</a><a href="/admin/chat">שיחה עם ה-AI</a><a href="/admin/blocks">חסימות</a><a href="/admin/settings">הגדרות, צוות ומפתחות</a><a href="/admin/me"><b>האיזור האישי שלי</b></a><form method="post" action="/admin/logout" style="display:inline;float:left"><button class="gray">יציאה</button></form></div>';
+const navOwner = '<div class="card nav"><a href="/admin">תיקים</a><a href="/admin/live">שיחות אחרונות</a><a href="/admin/rules">הוראות ל-AI</a><a href="/admin/chat">שיחה עם ה-AI</a><a href="/admin/blocks">חסימות</a><a href="/admin/keys"><b>מפתחות וקולות</b></a><a href="/admin/settings">הגדרות וצוות</a><a href="/admin/me"><b>האיזור האישי שלי</b></a><form method="post" action="/admin/logout" style="display:inline;float:left"><button class="gray">יציאה</button></form></div>';
 const navStaff = '<div class="card nav"><b>אתר צוות הפיקוח</b> · <a href="/admin">תיקים</a><a href="/admin/live">שיחות אחרונות</a><a href="/admin/blocks">חסימות</a><a href="/admin/me"><b>האיזור האישי שלי</b></a><form method="post" action="/admin/logout" style="display:inline;float:left"><button class="gray">יציאה</button></form></div>';
 const navFor = (role) => (role === 'staff' ? navStaff : navOwner);
 const usersDb = () => {
@@ -428,6 +429,33 @@ ${p === 'חסוי' || req.role !== 'owner' ? '' : accountsCard(p, req.query.m)}<
     list.splice(Number(req.body?.i), 1);
     setSetting('shortcuts', list);
     res.redirect('/admin/settings');
+  });
+
+  // ---- מפתחות וקולות: מנהל הקו מדביק כאן מפתחות (גם של קולות גוגל). מוצגות רק 4 ספרות אחרונות ----
+  const keysView = (req, msg = '') => {
+    const counts = Object.entries(KINDS).map(([k, n]) => `<li>${esc(n)}: <b>${keysOf(k).length}</b></li>`).join('');
+    const rows = listKeys().map((k) => `<tr><td>${esc(KINDS[k.kind] || k.kind)}</td><td dir="ltr">…${esc(k.tail)}</td><td>${new Date(k.t).toLocaleDateString('he-IL')}</td><td><form method="post" action="/admin/keys/del"><input type="hidden" name="kind" value="${esc(k.kind)}"><input type="hidden" name="tail" value="${esc(k.tail)}"><button class="red">מחק</button></form></td></tr>`).join('');
+    return shell('מפתחות וקולות', `${navFor(req.role)}<div class="card"><h1>מפתחות וקולות</h1>${msg}
+<p>מדביקים כאן מפתח (או כמה, כל אחד בשורה) ולוחצים שמור. הסוג מזוהה לבד, וכל מפתח נבדק לפני שהוא נשמר. <b>מפתח של קולות גוגל</b> (מתחיל ב-AIza) מעביר את הקו לקול טבעי של גוגל מיד.</p>
+<form method="post" action="/admin/keys"><textarea name="keys" rows="4" style="width:100%" dir="ltr" placeholder="AIza...&#10;gsk_..."></textarea><br><br><button>שמור</button></form>
+<h2>מה יש עכשיו</h2><ul>${counts}</ul>${rows ? `<table><tr><th>סוג</th><th>סוף המפתח</th><th>נוסף</th><th></th></tr>${rows}</table>` : ''}</div>`);
+  };
+  app.get('/admin/keys', (req, res) => {
+    if (!gate(req, res)) return;
+    res.send(keysView(req));
+  });
+  app.post('/admin/keys', async (req, res) => {
+    if (!gate(req, res)) return;
+    const r = await addKeys(String(req.body?.keys || ''), 'auto');
+    const by = Object.entries(KINDS).map(([k, n]) => [n, r.added.filter((x) => x === k).length]).filter(([, c]) => c).map(([n, c]) => `${c} של ${n}`).join(', ');
+    const msg = r.added.length ? `<p class="tag green" style="font-size:16px;padding:8px 14px">נשמר ✔ ${esc(by)}. הקו כבר משתמש בזה.</p>` : '';
+    const bad = r.bad ? `<p class="tag red" style="font-size:16px;padding:8px 14px">${r.bad} מפתחות לא עבדו ולא נשמרו</p>` : '';
+    res.send(keysView(req, msg + bad || '<p>לא הודבק מפתח</p>'));
+  });
+  app.post('/admin/keys/del', (req, res) => {
+    if (!gate(req, res)) return;
+    removeKey(String(req.body?.kind || ''), String(req.body?.tail || ''));
+    res.redirect('/admin/keys');
   });
 
   app.post('/admin/limit', (req, res) => {
