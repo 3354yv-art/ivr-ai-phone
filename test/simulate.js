@@ -81,6 +81,7 @@ async function drive0(callId, script, phone = '0501234567') {
 const said = (t, s) => t.some((l) => l.includes(s));
 const ended = (t) => t.some((l) => /(go_to_folder=|g-)hangup/.test(l) && !l.includes('read='));
 
+(await import('../src/users.js')).setSetting('0501234567', 'tzAsked', true);
 // ---- שיחה א: צ'אט, חיפוש, אתר, ואז מייל כשעדיין לא רשום -> הרשמה ----
 const A = await drive('callA', [
   '3', 'מה זה אבטיח', 'די',
@@ -436,12 +437,31 @@ check('התאמה אישית: נשמר מהאיזור האישי ומ"תזכור
   const ln = await fetch(`${root}/gs-link`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ phone: '507654321', code: u.searchParams.get('code'), email: 'web@gmail.com' }) }).then((r) => r.json());
   const poll = await fetch(`${root}/gs-poll`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: ln.token }) }).then((r) => r.json());
   check('דף חיבור גוגל: קוד שגוי נדחה, והחיבור ממתין בלי להתנתק', !!wrong.error && !!ln.token && !poll.error && !users2.getGScript('0507654321'));
-  const W = await drive('callWeb', ['1', '0'], '0507654321');
+  const W = await drive('callWeb', ['1', '2', '0'], '0507654321');
   check('דף חיבור גוגל: בשיחה הבאה מאשרים בהקשה 1 והחשבון מחובר', said(W.transcript, 'חובר מהאתר') && users2.getGScript('0507654321')?.email === 'web@gmail.com' && W.used === W.total && ended(W.transcript));
   const W2 = await drive('callWeb2', ['0'], '0507654321');
   check('דף חיבור גוגל: אחרי האישור לא שואלים שוב', !said(W2.transcript, 'חובר מהאתר'));
   users2.removeGScript('0507654321');
   c3.gsWebApp = oldWeb;
+}
+
+// ---- פעם אחת בתחילת שיחה: הצעה לצינתוק על מייל חדש ----
+{
+  const u3 = await import('../src/users.js');
+  const { cfg: c4 } = await import('../src/config.js');
+  const oldTok = c4.yemotToken;
+  c4.yemotToken = '0773202844:1234';
+  for (const k of ['tzAsked', 'tzMail', 'tzReg']) u3.setSetting('0507654321', k, false);
+  const code = u3.webLinkCode('0507654321');
+  u3.linkGsPull('507654321', code, 'tok-tz-offer', 'tz@gmail.com');
+  u3.confirmPendingGs('0507654321');
+  const T1 = await drive('callTzOffer', ['1'], '0507654321');
+  const st = u3.getSettings('0507654321');
+  check('צינתוק: בתחילת שיחה מציעים פעם אחת, ו-1 מפעיל ומעביר להרשמה', said(T1.transcript, 'צינתוק כשמגיע מייל חדש') && st.tzMail === true && st.tzReg === true && T1.transcript.some((l) => l.includes('/tzreg/507654321')));
+  const T2 = await drive('callTzOffer2', ['0'], '0507654321');
+  check('צינתוק: אחרי שענו, לא שואלים שוב', !said(T2.transcript, 'צינתוק כשמגיע מייל חדש'));
+  u3.removeGScript('0507654321');
+  c4.yemotToken = oldTok;
 }
 
 // ---- מפתח ניהול שני: נשמרת רק טביעת האצבע ----

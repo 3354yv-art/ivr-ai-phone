@@ -1923,7 +1923,7 @@ async function tzintukSettings(call) {
   const k = users.normPhone(call.phone);
   while (true) {
     const st = users.getSettings(call.phone);
-    const c = await ask(call, `צינתוק על מייל חדש ${st.tzMail ? 'פעיל' : 'כבוי'}, ולשינוי הקישו 1. צינתוק על הודעה חדשה בצ׳אט ${st.tzChat ? 'פעיל' : 'כבוי'}, ולשינוי 2. לצינתוק בדיקה 3. לחזרה 0`, [0, 1, 2, 3], { sec_wait: 8, allow_empty: true, empty_val: '0' });
+    const c = await ask(call, `צינתוק על מייל חדש ${st.tzMail ? 'פעיל' : 'כבוי'}, לשינוי 1. צינתוק על צ׳אט חדש ${st.tzChat ? 'פעיל' : 'כבוי'}, לשינוי 2. צינתוק בדיקה 3. חזרה 0`, [0, 1, 2, 3], { sec_wait: 8, allow_empty: true, empty_val: '0' });
     if (c === '0') return;
     if (c === '3') {
       await alerts.test(k);
@@ -2628,6 +2628,26 @@ async function handlerInner(call) {
     } else if (c === '2') {
       users.rejectPendingGs(call.phone);
       await speak(call, 'בוטל');
+    }
+  }
+  // פעם אחת: להציע צינתוק כשמגיע מייל חדש (למי שחשבון הגוגל שלו מחובר ועוד לא הפעיל)
+  {
+    const st = call.phone ? users.getSettings(call.phone) : {};
+    if (call.phone && !st.tzMail && !st.tzAsked && users.getGScript(call.phone)) {
+      const c = await ask(call, 'רוצה שהטלפון יקבל צינתוק כשמגיע מייל חדש? להפעלה 1, לא תודה 2', [1, 2], { sec_wait: 8, allow_empty: true, empty_val: '0' });
+      if (c === '2') users.setSetting(call.phone, 'tzAsked', true);
+      if (c === '1') {
+        users.setSetting(call.phone, 'tzAsked', true);
+        users.setSetting(call.phone, 'tzMail', true);
+        if (!st.tzReg) {
+          const folder = await waitFor(call, alerts.prepareRegistration(users.normPhone(call.phone), tokenFor(call)));
+          if (folder) {
+            users.setSetting(call.phone, 'tzReg', true);
+            return call.id_list_message([await say(call, 'הופעל. עכשיו עוברים להרשמה חד פעמית לצינתוקים, ואחר כך אפשר להתקשר שוב'), { type: 'go_to_folder', data: folder }]);
+          }
+          await speak(call, 'הופעל, אבל ההרשמה לצינתוקים לא הצליחה כרגע. אפשר לנסות שוב מההגדרות');
+        } else await speak(call, 'הופעל');
+      }
     }
   }
   if (users.getGScript(call.phone)) gscript.touch(users.normPhone(call.phone));
