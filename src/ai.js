@@ -61,6 +61,19 @@ const ACTIONS = ` אתה גם יכול לבצע פעולות בשביל המתק
 דוגמאות: "תחפש מתמחים טופ" -> @@{"action":"search","query":"מתמחים טופ","enter":false}. "תחפש לי את מתמחים טופ ותיכנס לשם" -> @@{"action":"search","query":"מתמחים טופ","enter":true}. "מה יש לי מחר" -> calendar עם התאריך של מחר. "תזכיר לי לקנות חלב" -> add_task. "תזכור שאני אוהב תשובות קצרות" -> remember. "כמה זה חמישה עשר אחוז משמונים" -> תשובה רגילה: שתים עשרה.
 בכל מקרה אחר ענה כרגיל, בלי @@.`;
 
+// העוזר עוזר רק במייל ובצ'אט. פעולות אחרות (חיפוש ברשת, אתרים, יומן, משימות...) לא מוצעות לו ולא מבוצעות
+export const ALLOWED = new Set(['mail', 'mail_open', 'mail_reply', 'mail_search', 'mail_send', 'chat_list', 'chat_open', 'chat_send', 'remember', 'account', 'settings', 'menu']);
+const ACTIONS_MC = ACTIONS.split('\n')
+  .filter((l) => {
+    const a = l.match(/^@@\{"action":"(\w+)"/)?.[1];
+    if (a) return ALLOWED.has(a);
+    return !/^דוגמאות:/.test(l);
+  })
+  .join('\n')
+  .replace('בכל מקרה אחר ענה כרגיל, בלי @@.', 'דוגמאות: "תקריא לי את המיילים" -> mail. "תכתוב לדוד בצ\'אט שאני מאחר" -> chat_send. "תזכור שאני אוהב תשובות קצרות" -> remember.\nבכל מקרה אחר ענה כרגיל, בלי @@.');
+const FOCUS = ' אתה העוזר של המתקשר למייל ולצ\'אט שלו בלבד: קריאה, סיכום, חיפוש במיילים, ניסוח ושליחה של מיילים והודעות. אם שואלים אותך על משהו אחר (ידע כללי, חדשות, מזג אוויר, אתרים, יומן, משימות), אמור במשפט אחד שאתה עוזר רק במייל ובצ\'אט, ושאל במה לעזור שם.';
+const keep = (r) => (r && r.action && !ALLOWED.has(r.action) ? null : r);
+
 const nowLine = () => ` עכשיו ${new Date().toLocaleString('he-IL', { timeZone: 'Asia/Jerusalem', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' })} (שעון ישראל).`;
 
 // כשהחיפוש ברשת בכל שאלה פעיל: כמעט כל שאלה הופכת לחיפוש, עם שאילתה שלמה שכוללת את ההקשר מהשיחה
@@ -102,6 +115,11 @@ export function quickRoute(text) {
 }
 
 export async function chat(history, userText, persona = '', withActions = false, alwaysSearch = false) {
+  const r = await chatAny(history, userText, persona, withActions, alwaysSearch);
+  if (withActions && r?.action && !ALLOWED.has(r.action)) return { text: 'אני עוזר רק במייל ובצ׳אט. במה לעזור שם?' };
+  return r;
+}
+async function chatAny(history, userText, persona = '', withActions = false, alwaysSearch = false) {
   if (legacy) {
     if (withActions) {
       const c = String(userText);
@@ -154,11 +172,11 @@ export async function chat(history, userText, persona = '', withActions = false,
     return withActions ? { text: t } : t;
   }
   if (withActions) {
-    const qr = quickRoute(userText);
+    const qr = keep(quickRoute(userText));
     if (qr) return qr;
   }
   const messages = [
-    { role: 'system', content: sys(persona) + nowLine() + (withActions ? ACTIONS + (alwaysSearch ? ALWAYS : '') : '') },
+    { role: 'system', content: sys(persona) + nowLine() + (withActions ? FOCUS + ACTIONS_MC : '') },
     ...history.slice(-20).map((m) => ({ role: m.role === 'model' ? 'assistant' : 'user', content: m.text })),
     { role: 'user', content: userText },
   ];

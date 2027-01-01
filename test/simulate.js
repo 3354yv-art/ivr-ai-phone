@@ -84,11 +84,10 @@ const ended = (t) => t.some((l) => /(go_to_folder=|g-)hangup/.test(l) && !l.incl
 // ---- שיחה א: צ'אט, חיפוש, אתר, ואז מייל כשעדיין לא רשום -> הרשמה ----
 const A = await drive('callA', [
   '3', 'מה זה אבטיח', 'די',
-  '5', '1', 'אבטיח', 'תיכנס לראשון', 'תסכם לי', 'תחזור אחורה', 'די',
-  '2', 'example.com', 'תחזור', '0', '0',
   '1', '2', 'david@example.com', '1',   // מייל -> הקשת כתובת -> אישור שליחה
   '0',
 ]);
+check('שיחה א: אין יותר חיפוש ואתרים בתפריט הראשי', !said(A.transcript, 'חיפוש 5'));
 check('שיחה א: כל ההקשות נצרכו והשיחה נותקה כראוי', A.used === A.total && ended(A.transcript));
 check('שיחה א: הופעל מצב המתנה עם מוזיקה', /רגע|שנייה|בודק/.test(A.transcript.join(' ')) && said(A.transcript, 'h-ztomao'));
 check('שיחה א: כתובת המייל הוקראה אות אחר אות', said(A.transcript, 'a-david') && said(A.transcript, 'שטרודל'));
@@ -138,9 +137,6 @@ check('התאמה אישית: נשמר מהאיזור האישי ומ"תזכור
   check('פורום: סיסמה שגויה נדחית ולא נשמרת', decodeURIComponent(bad.headers.get('location') || '').includes('נכשל') && !(await import('../src/users.js')).getSiteAccount('0501234567', 'mitmachim.top'));
   const ok = await post({ p: '0501234567', host: 'mitmachim.top', u: 'yodea', pw: 'goodpass' });
   check('פורום: חיבור החשבון מאתר הניהול', decodeURIComponent(ok.headers.get('location') || '').includes('מחובר') && !fs.readFileSync(path.join(process.env.DATA_DIR, 'users.json'), 'utf8').includes('goodpass'));
-  const F = await drive('callF', ['5', '3', 'תפתח 1', 'תגיב שתודה רבה על העזרה', '1', 'צ׳אטים', '', '', '0', '0', '0']);
-  check('פורום: נכנס בחשבון, הקריא נושא ופרסם תגובה אחרי אישור', said(F.transcript, 'בחשבון יודע ומייבין') && said(F.transcript, 'מישהו יודע איך מתקינים') && globalThis.__forum.posted.includes('תודה רבה על העזרה'));
-  check('פורום: רשימת צ׳אטים מוקראת', said(F.transcript, 'שמעון') && F.used === F.total && ended(F.transcript));
 }
 
 // ---- תומכי הקו: תרומת מפתח עם מספר, הטבות ומכסה ----
@@ -176,8 +172,6 @@ check('התאמה אישית: נשמר מהאיזור האישי ומ"תזכור
   await post('/my/settings', { length: 'short' });
   const us = (await import('../src/users.js'));
   check('אתר אישי: קיצור והגדרת אורך נשמרו', us.getShortcuts('0501234567')[0]?.url === 'https://example.com' && us.getSettings('0501234567').length === 'short');
-  const S = await drive('callS', ['5', '4', '1', 'תחזור', '0', '0']);
-  check('קו: נכנסים לאתר דרך קיצור', said(S.transcript, 'נפתח הדף') && S.used === S.total && ended(S.transcript));
   const again = await fetch(`${root}/my/login`, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ phone: '0501234567', code }) });
   check('אתר אישי: קוד חד-פעמי', (again.headers.get('location') || '').includes('e='));
 }
@@ -236,8 +230,6 @@ check('התאמה אישית: נשמר מהאיזור האישי ומ"תזכור
   check('שיחה רציפה: שתי שאלות ברצף בלי תפריט באמצע', R.used === R.total && !said(R.transcript, 'לשאלה נוספת') && said(R.transcript, 'חוזרים לתפריט'));
   const us = await import('../src/users.js');
   us.removeSiteAccount('0501234567', 'mitmachim.top');
-  const FC = await drive('callFC', ['6', '2', '2', '1', 'yodea@example.com', 'goodpass', '0', '0']);
-  check('פורום: חיבור החשבון דרך הטלפון', said(FC.transcript, 'החשבון חובר בהצלחה') && us.getSiteAccount('0501234567', 'mitmachim.top')?.username === 'yodea@example.com');
 }
 
 // ---- חיבור גוגל דרך סקריפט ----
@@ -251,8 +243,6 @@ check('התאמה אישית: נשמר מהאיזור האישי ומ"תזכור
   const prov = gs.mailProvider('u', secret);
   const un = await prov.unread(5);
   check('סקריפט גוגל: מייל דרך הסקריפט', un[0].from === 'רבקה' && un[0].fromAddr === 'r@x.com');
-  const QA = await drive('callQa', ['3', 'מה השעה', 'איזה יום היום', 'די', '0']);
-  check('תשובות מיידיות: שעה ויום', said(QA.transcript, 'השעה') && said(QA.transcript, 'היום יום'));
   const QC = await drive('callQc', ['3', 'תדבר לאט', 'עזרה', 'תדבר בקצב רגיל', 'די', '0']);
   check('פקודות מהירות: מהירות דיבור ועזרה', said(QC.transcript, 'אדבר לאט') && said(QC.transcript, 'חזרתי לקצב רגיל'));
   const QV = await drive('callQv', ['3', 'איזה קולות יש', 'תחליף קול', 'די', '0']);
@@ -261,14 +251,10 @@ check('התאמה אישית: נשמר מהאיזור האישי ומ"תזכור
     const { quickRoute } = await import('../src/ai.js');
     check('ניתוב מהיר: פקודות ברורות', quickRoute('תקריא לי את המיילים החדשים')?.action === 'mail' && quickRoute('תוסיף משימה לקנות חלב')?.title === 'לקנות חלב' && quickRoute('מה מזג האוויר בצפת')?.city === 'צפת' && quickRoute('תחפש מתמחים טופ') === null && quickRoute('תחפש מתמחים טופ ותיכנס לשם')?.enter === true);
   }
-  const RG = await drive('callRg', ['3', 'תירשם למתמחים טופ', '1', 'משה כהן', '1', 'moshe@example.com', '1', 'goodpass', 'goodpass', '1', 'די', '0'], '0507654321');
-  check('הרשמה לפורום בטלפון: שם, מייל, סיסמה והתחברות', said(RG.transcript, 'נרשמת בהצלחה') && !!users2.getSiteAccount('0507654321', 'mitmachim.top'));
   const AC = await drive('callAc', ['3', 'מה מחובר אצלי', 'תקבע לי סיסמה', 'newpass1', 'newpass1', 'תשכח הכל', '1', 'די', '0']);
   check('ניהול חשבון בקול: סטטוס, סיסמה ומחיקת זיכרון', said(AC.transcript, 'חשבון גוגל') && said(AC.transcript, 'הסיסמה נקבעה') && users2.checkWebPassword('0501234567', 'newpass1'));
-  const XT = await drive('callXt', ['3', 'כמה זה 15 כפול 7', 'תרשום לי פתק לקנות חלב', 'תוסיף לרשימת קניות לחם', 'תקריא את רשימת הקניות', 'תקריא את הפתקים', 'די', '0']);
-  check('יכולות חדשות: מחשבון, פתקים ורשימת קניות', said(XT.transcript, '105') && said(XT.transcript, 'רשמתי פתק') && said(XT.transcript, 'לחם'));
-  const SR = await drive('callSr', ['5', '1', 'אבטיח', 'תקריא תוצאות', 'תסכם את הראשון', 'עוד תוצאות', 'די', '0']);
-  check('חיפוש: הקראת תוצאות, סיכום תוצאה ועוד תוצאות', said(SR.transcript, 'מאתר') && SR.transcript.length > 5);
+  const XT = await drive('callXt', ['3', 'מה אתה יודע לעשות', 'די', '0']);
+  check('העוזר: מסביר שהוא עוזר במייל ובצ׳אט', said(XT.transcript, 'אני עוזר במייל ובצ׳אט') && XT.used === XT.total);
   const { isNewsQuery } = await import('../src/ai.js');
   check('חיפוש חדשות מזוהה', isNewsQuery('תחפש חדשות על הבחירות') && !isNewsQuery('מה זה אבטיח'));
   // פקודות קוליות על שירותי גוגל דרך הפעולה הכללית api
@@ -307,9 +293,6 @@ check('התאמה אישית: נשמר מהאיזור האישי ומ"תזכור
     if (u.includes('/youtube/v3/playlists')) return { status: 200, data: { items: [{ snippet: { title: 'שיעורים' } }] } };
     return { status: 404, data: {} };
   };
-  const GV = await drive('callGv', ['3', 'מה ברשימת המשימות שלי', 'תוסיף משימה לקנות חלב', 'אילו מצגות יש לי', 'מה המספר של דוד', 'אילו רשימות השמעה יש לי', 'די', '0']);
-  const GW = await drive('callGw', ['3', 'סיימתי את המשימה לקנות חלב', 'תקריא את הגיליון הוצאות', 'די', '0']);
-  check('גוגל בקול: סימון משימה וקריאת גיליון', said(GW.transcript, 'בוצעה') && said(GW.transcript, 'חשמל'));
   const GM = await drive('callGm', ['3', 'תקריא לי את המיילים החדשים', 'תקריא את המייל 1', 'תענה למייל 1 אני אגיע', '1', 'די', '0']);
   check('מיילים מתוך השיחה: הקראה, פתיחה ומענה', said(GM.transcript, 'פגישה מחר') && said(GM.transcript, 'נפגשים בשעה עשר') && said(GM.transcript, 'התשובה נשלחה'));
   const GS2 = await drive('callGs2', ['3', 'תחפש במיילים חשבונית', 'די', '0']);
@@ -395,7 +378,7 @@ check('התאמה אישית: נשמר מהאיזור האישי ומ"תזכור
   // צינתוקים: הפעלה, הרשמה חד פעמית, וצינתוק כשמגיע מייל חדש
   const { cfg: c3 } = await import('../src/config.js');
   c3.yemotToken = '0773202844:1234';
-  const TZ = await drive('callTz', ['6', '8', '6', '1']);
+  const TZ = await drive('callTz', ['6', '8', '5', '1']);
   const ya = globalThis.__yemotApi || [];
   const k = us.normPhone('0501234567');
   check('צינתוק: נוצרת שלוחת הרשמה אישית והמתקשר מועבר אליה', ya.some((x) => x.method === 'UploadTextFile' && x.what === `ivr2:tzreg/${k}/ext.ini` && x.contents.includes(`list_tzintuk=ym${k}`)) && TZ.transcript.some((l) => l.includes(`/tzreg/${k}`) && !l.includes('read=')));
@@ -404,7 +387,6 @@ check('התאמה אישית: נשמר מהאיזור האישי ומ"תזכור
   alerts.onSnapshot(k, [{ id: 'x1' }, { id: 'x2' }]);
   await new Promise((r) => setTimeout(r, 50));
   check('צינתוק: מייל חדש מצלצל לרשימה האישית', ya.some((x) => x.method === 'RunTzintuk' && x.phones === `tzl:ym${k}` && x.token === '0773202844:1234'));
-  check('גוגל בקול: משימות, מצגות, אנשי קשר ויוטיוב', said(GV.transcript, 'לקנות חלב') && said(GV.transcript, 'הוספתי את המשימה') && said(GV.transcript, 'מצגת חגים') && said(GV.transcript, 'דוד כהן') && said(GV.transcript, 'שיעורים'));
   us.removeGScript('0501234567');
   check('סקריפט גוגל: ניתוק', !us.getGScript('0501234567'));
   const s2 = us.gsSecret('0501234567', gs.newSecret);
@@ -430,7 +412,7 @@ check('התאמה אישית: נשמר מהאיזור האישי ומ"תזכור
   const rules = await import('../src/rules.js');
   rules.setSetting('owner', '0501234567');
   const before = (globalThis.__yemotApi || []).length;
-  const LN = await drive('callLn', ['6', '8', '7', '0779998877', '4321', '1', '0', '0', '0']);
+  const LN = await drive('callLn', ['6', '8', '6', '0779998877', '4321', '1', '0', '0', '0']);
   const up = (globalThis.__yemotApi || []).slice(before).find((x) => x.method === 'UploadTextFile' && x.what === 'ivr2:ext.ini');
   check('חיבור מספר מהטלפון: בעל הקו מחבר מערכת חדשה', up?.token === '0779998877:4321' && said(LN.transcript, 'הקו מחובר למספר החדש') && LN.used === LN.total);
   rules.setSetting('owner', '');

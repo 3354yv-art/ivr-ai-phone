@@ -32,6 +32,8 @@ import { addHomeRoutes } from './home.js';
 import { addAdminRoutes, blockInfo, roleOf, blockPhone, unblockPhone, recentAll, phoneSummary, createAdminCode, addStaff, removeStaff, staffList, showPhone, isBlocked, logQuery, logAnswer, recentFor, qaFor, lineContext } from './admin.js';
 import { adminChat } from './ai.js';
 
+// הקו מיועד רק למייל, לצ'אט ולעוזר שלהם
+const MAIL_CHAT_ONLY = process.env.MAIL_CHAT_ONLY !== '0';
 const T = (data) => ({ type: 'text', data: clean(data) });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -345,34 +347,37 @@ async function chatMode(call, opts = {}) {
       const cats = VOICE_CATS.map((c) => [c, voicesIn(c.id).filter((x) => voiceAvailable(x.id))]).filter(([, v]) => v.length);
       cmd = cats.length > 1 ? `${cats.map(([c, v]) => `${c.name}: ${v.map((x) => x.name).join(', ')}`).join('. ')}. כדי לעבור, אמרו תחליף קול` : 'בקו יש כרגע קול אחד';
     } else if (/^(עזרה|מה אתה יודע לעשות|מה אפשר לעשות|מה אפשר לבקש|מה אתה יכול לעשות)$/.test(qq)) {
-      cmd = 'אפשר לשאול אותי כל שאלה, לבקש שאחפש משהו, ואחר כך לומר תיכנס לשם. אפשר לבקש מייל, יומן, משימות, אנשי קשר וקבצים מהדרייב, להיכנס למתמחים טופ, ולבקש שאזכור משהו או אשכח אותו, ולומר תחליף קול. אפשר גם לחשב, לשמוע פרשת השבוע, דף יומי וזמני היום, לדעת שער דולר, ולנהל פתקים ורשימת קניות. אפשר גם לנהל את החשבון בקול: מה מחובר אצלי, תנתק את גוגל, תקבע לי סיסמה לאתר, וקוד כניסה לאתר. באמצע הקראה, הקשה על מקש עוצרת אותי ואפשר לדבר. אפשר גם לומר תדבר לאט, תדבר מהר, תחזור על זה, היסטוריה, או תפריט';
+      cmd = 'אני עוזר במייל ובצ׳אט. אפשר לומר למשל: תקריא לי את המיילים, תסכם לי מה חשוב, תענה לדוד שאני מגיע, תכתוב מייל לדוד ותצרף את החוזה מהדרייב, מה יש לי בצ׳אט, או תכתוב לדוד בצ׳אט שאני בדרך. אפשר גם לומר תחליף קול, תדבר לאט, תדבר מהר, תחזור על זה, או תפריט';
     } else if (/^(תענה|תדבר)? ?(בקצרה|קצר|יותר קצר|תקצר)( מעכשיו| תמיד)?$/.test(qq)) {
       users.addPref(call.phone, 'מעדיף תשובות קצרות מאוד, משפט או שניים');
       cmd = 'בסדר, מעכשיו אענה בקצרה';
     }
-    if (!cmd && /^(מה )?(מזג ה?אוויר|התחזית)( היום| עכשיו| מחר| בחוץ)?$/.test(qq)) cmd = await waitFor(call, weatherFor('').catch(() => null));
-    if (!cmd && /(נכנסת|יוצאת|כניסת|יציאת|הדלקת נרות|זמני) ?(ה)?שבת|הדלקת נרות|מוצאי שבת|הבדלה/.test(qq)) cmd = await waitFor(call, shabbatTimes().catch(() => null));
-    if (!cmd) {
-      const mathAns = calc(qq);
-      if (mathAns) cmd = mathAns;
-    }
-    if (!cmd && /^(מה )?(פרשת השבוע|הפרשה)( של השבוע)?$/.test(qq)) cmd = await waitFor(call, parsha().catch(() => null));
-    if (!cmd && /^(מה )?(הדף היומי|דף יומי)( היום)?$/.test(qq)) cmd = await waitFor(call, dafYomi().catch(() => null));
-    if (!cmd && isZmanimQ(qq)) cmd = await waitFor(call, zmanim(qq).catch(() => null));
-    if (!cmd && /^(כמה (שווה|שווים|זה)|מה השער|שער)/.test(qq)) cmd = await waitFor(call, currency(qq).catch(() => null));
-    if (!cmd && call.phone) {
-      let nm;
-      if ((nm = qq.match(/^(?:תרשום|תכתוב|תשמור)(?: לי)?(?: פתק)?(?: ש| ל)?\s+(.+)$/)) && !/רשימת קניות/.test(qq) && !/מייל|אימייל|צ['׳]?אט|צאט|הודעה|תשובה/.test(qq)) {
-        cmd = users.addNote(call.phone, nm[1]) ? `רשמתי פתק: ${nm[1]}` : 'לא הצלחתי לרשום';
-      } else if ((nm = qq.match(/^תוסיף (?:לי )?(?:ל)?רשימת (?:ה)?קניות\s+(.+)$/) || qq.match(/^תוסיף (.+) ל(?:רשימת )?(?:ה)?קניות$/))) {
-        cmd = users.addNote(call.phone, nm[1], 'shop') ? `הוספתי לרשימת הקניות: ${nm[1]}` : 'לא הצלחתי להוסיף';
-      } else if (/^(תקריא|תשמיע|מה יש|מה) ?(לי )?(את )?(ה)?(פתקים|רשימת הקניות|רשימת קניות|בפתקים|ברשימת הקניות|ברשימת קניות)$/.test(qq)) {
-        const list = /קניות/.test(qq) ? 'shop' : 'notes';
-        const it = users.getNotes(call.phone, list);
-        cmd = it.length ? `${list === 'shop' ? 'ברשימת הקניות' : 'בפתקים'} יש ${it.length}. ${it.map((x, i) => `${i + 1}, ${x}`).join('. ')}` : list === 'shop' ? 'רשימת הקניות ריקה' : 'אין לך פתקים';
-      } else if (/^תנקה (לי )?(את )?(ה)?(פתקים|רשימת הקניות|רשימת קניות)$/.test(qq)) {
-        users.clearNotes(call.phone, /קניות/.test(qq) ? 'shop' : 'notes');
-        cmd = /קניות/.test(qq) ? 'רשימת הקניות נוקתה' : 'הפתקים נמחקו';
+    // הקו הוא רק למייל ולצ'אט: בלי מזג אוויר, זמנים, מחשבון ופתקים
+    if (!MAIL_CHAT_ONLY) {
+      if (!cmd && /^(מה )?(מזג ה?אוויר|התחזית)( היום| עכשיו| מחר| בחוץ)?$/.test(qq)) cmd = await waitFor(call, weatherFor('').catch(() => null));
+      if (!cmd && /(נכנסת|יוצאת|כניסת|יציאת|הדלקת נרות|זמני) ?(ה)?שבת|הדלקת נרות|מוצאי שבת|הבדלה/.test(qq)) cmd = await waitFor(call, shabbatTimes().catch(() => null));
+      if (!cmd) {
+        const mathAns = calc(qq);
+        if (mathAns) cmd = mathAns;
+      }
+      if (!cmd && /^(מה )?(פרשת השבוע|הפרשה)( של השבוע)?$/.test(qq)) cmd = await waitFor(call, parsha().catch(() => null));
+      if (!cmd && /^(מה )?(הדף היומי|דף יומי)( היום)?$/.test(qq)) cmd = await waitFor(call, dafYomi().catch(() => null));
+      if (!cmd && isZmanimQ(qq)) cmd = await waitFor(call, zmanim(qq).catch(() => null));
+      if (!cmd && /^(כמה (שווה|שווים|זה)|מה השער|שער)/.test(qq)) cmd = await waitFor(call, currency(qq).catch(() => null));
+      if (!cmd && call.phone) {
+        let nm;
+        if ((nm = qq.match(/^(?:תרשום|תכתוב|תשמור)(?: לי)?(?: פתק)?(?: ש| ל)?\s+(.+)$/)) && !/רשימת קניות/.test(qq) && !/מייל|אימייל|צ['׳]?אט|צאט|הודעה|תשובה/.test(qq)) {
+          cmd = users.addNote(call.phone, nm[1]) ? `רשמתי פתק: ${nm[1]}` : 'לא הצלחתי לרשום';
+        } else if ((nm = qq.match(/^תוסיף (?:לי )?(?:ל)?רשימת (?:ה)?קניות\s+(.+)$/) || qq.match(/^תוסיף (.+) ל(?:רשימת )?(?:ה)?קניות$/))) {
+          cmd = users.addNote(call.phone, nm[1], 'shop') ? `הוספתי לרשימת הקניות: ${nm[1]}` : 'לא הצלחתי להוסיף';
+        } else if (/^(תקריא|תשמיע|מה יש|מה) ?(לי )?(את )?(ה)?(פתקים|רשימת הקניות|רשימת קניות|בפתקים|ברשימת הקניות|ברשימת קניות)$/.test(qq)) {
+          const list = /קניות/.test(qq) ? 'shop' : 'notes';
+          const it = users.getNotes(call.phone, list);
+          cmd = it.length ? `${list === 'shop' ? 'ברשימת הקניות' : 'בפתקים'} יש ${it.length}. ${it.map((x, i) => `${i + 1}, ${x}`).join('. ')}` : list === 'shop' ? 'רשימת הקניות ריקה' : 'אין לך פתקים';
+        } else if (/^תנקה (לי )?(את )?(ה)?(פתקים|רשימת הקניות|רשימת קניות)$/.test(qq)) {
+          users.clearNotes(call.phone, /קניות/.test(qq) ? 'shop' : 'notes');
+          cmd = /קניות/.test(qq) ? 'רשימת הקניות נוקתה' : 'הפתקים נמחקו';
+        }
       }
     }
     if (cmd) {
@@ -381,7 +386,7 @@ async function chatMode(call, opts = {}) {
       continue;
     }
     // תשובות מיידיות בלי AI: שעה, יום ותאריך (עברי ולועזי)
-    const quick = quickAnswer(q);
+    const quick = MAIL_CHAT_ONLY ? null : quickAnswer(q);
     if (quick) {
       history.push({ role: 'user', text: q }, { role: 'model', text: quick });
       users.saveLastChat(call.phone, history);
@@ -434,7 +439,7 @@ async function chatMode(call, opts = {}) {
       await sayThenListen(`${more.answer}${sources.length ? '. אפשר לומר תקריא תוצאות' : ''}`);
       continue;
     }
-    const always = opts.forceSearch || users.getSettings(call.phone).alwaysSearch !== false;
+    const always = false; // העוזר עוזר רק במייל ובצ'אט: בלי חיפוש ברשת
     // שיחה פשוטה עם AI: בלי פעולות בחשבון, רק שאלות ותשובות
     if (opts.plain && /^(די|תפריט|יציאה|ביי|זהו|תודה זהו)[\s.!?]*$/.test(qq)) {
       await speak(call, 'חוזרים לתפריט');
@@ -2293,12 +2298,12 @@ async function connectGoogleFlow(call) {
 // ---------- איזור אישי ----------
 async function personalMode(call) {
   while (true) {
-    const c = await ask(call, 'הגדרות. היסטוריה 1, חיבור גוגל 2, לספר לעוזר משהו 3, מה העוזר זוכר 4, מחיקת הזיכרון 5, קוד כניסה לאתר 7, קול, מהירות וצינתוקים 8, קיצורי אתרים 9, חזרה 0', [0, 1, 2, 3, 4, 5, 7, 8, 9], { sec_wait: 9, allow_empty: true, empty_val: '0' });
+    const c = await ask(call, 'הגדרות. היסטוריה 1, חיבור גוגל 2, לספר לעוזר משהו 3, מה העוזר זוכר 4, מחיקת הזיכרון 5, קוד כניסה לאתר 7, קול, מהירות וצינתוקים 8, חזרה 0', [0, 1, 2, 3, 4, 5, 7, 8], { sec_wait: 9, allow_empty: true, empty_val: '0' });
     if (c === '0') return;
     if (c === '1') {
       await historyMode(call);
     } else if (c === '2') {
-      const w = await ask(call, 'חיבור גוגל בקישור למייל 1, כתובת הדף לחיבור מהמחשב 4, ג׳ימייל בסיסמת אפליקציה 3, מתמחים טופ 2, חזרה 0', [0, 1, 2, 3, 4], { sec_wait: 7, allow_empty: true, empty_val: '0' });
+      const w = await ask(call, 'חיבור גוגל בקישור למייל 1, כתובת הדף לחיבור מהמחשב 4, ג׳ימייל בסיסמת אפליקציה 3, חזרה 0', [0, 1, 3, 4], { sec_wait: 7, allow_empty: true, empty_val: '0' });
       if (w === '4') await speak(call, `נכנסים במחשב לכתובת ${spokenSite('google')}, באנגלית. מכניסים את מספר הטלפון, ומחברים את חשבון הגוגל`);
       if (w === '1') await connectGoogleFlow(call);
       else if (w === '3') await registerFlow(call);
@@ -2340,8 +2345,10 @@ async function personalMode(call) {
 async function settingsMode(call) {
   if (!call.phone) return speak(call, 'אי אפשר לשמור הגדרות משיחה ממספר חסוי');
   while (true) {
-    const as = users.getSettings(call.phone).alwaysSearch !== false;
-    const c = await ask(call, `לבחירת קול, הקישו 1. לאורך התשובות, 2. למהירות הדיבור, 3. ${as ? 'כדי שהעוזר לא יחפש ברשת בכל שאלה' : 'כדי שהעוזר יחפש ברשת בכל שאלה'}, 4. לשינוי התשובות המוכנות למייל ולצ׳אט, 5. לצינתוקים על מייל וצ׳אט חדש, 6.${roleOf(call.phone) === 'owner' ? ' לחיבור מספר ימות נוסף לקו, 7.' : ''} לחזרה, 0`, roleOf(call.phone) === 'owner' ? [0, 1, 2, 3, 4, 5, 6, 7] : [0, 1, 2, 3, 4, 5, 6], { sec_wait: 7, allow_empty: true, empty_val: '0' });
+    const owner = roleOf(call.phone) === 'owner';
+    let c = await ask(call, `קול 1, אורך התשובות 2, מהירות הדיבור 3, תשובות מוכנות 4, צינתוקים 5${owner ? ', חיבור מספר ימות נוסף 6' : ''}, חזרה 0`, owner ? [0, 1, 2, 3, 4, 5, 6] : [0, 1, 2, 3, 4, 5], { sec_wait: 7, allow_empty: true, empty_val: '0' });
+    // מספור פנימי: 5 תשובות מוכנות, 6 צינתוקים, 7 מספר ימות
+    c = { 4: '5', 5: '6', 6: '7' }[c] || c;
     if (c === '0') return;
     if (c === '7' && roleOf(call.phone) === 'owner') {
       await connectLineFlow(call);
@@ -2381,10 +2388,6 @@ async function settingsMode(call) {
       const n = await ask(call, 'לתשובות קצרות, 1. בינוניות, 2. מפורטות, 3', [1, 2, 3], { sec_wait: 7, allow_empty: true, empty_val: '2' });
       users.setSetting(call.phone, 'length', { 1: 'short', 2: 'medium', 3: 'long' }[n]);
       await speak(call, 'נשמר');
-    } else if (c === '4') {
-      const as = users.getSettings(call.phone).alwaysSearch !== false;
-      users.setSetting(call.phone, 'alwaysSearch', !as);
-      await speak(call, as ? 'מעכשיו העוזר יענה מהידע שלו, ויחפש רק כשצריך' : 'מעכשיו העוזר יחפש ברשת בכל שאלה');
     } else if (c === '3') {
       if (voiceOf(call).voice === 'yemot') {
         await speak(call, 'שינוי מהירות לא זמין בקול הרגיל של המערכת. בחרו קול אחר בהקשה 1');
@@ -2636,7 +2639,7 @@ async function handlerInner(call) {
     const nm = users.nameOf(call.phone);
     const hello = first ? `שלום${nm ? ` ${nm}` : ''}. ` : '';
     const news = first ? newsLine(call) : '';
-    let d = await ask(call, `${hello}${news}מיילים 1, סיכום 2, העוזר 3, צ׳אט 4, חיפוש 5, הגדרות 6, דיבור 9, יציאה 0`, [0, 1, 2, 3, 4, 5, 6, 9], { sec_wait: 6, allow_empty: true, empty_val: 'E' });
+    let d = await ask(call, `${hello}${news}מיילים 1, סיכום 2, העוזר 3, צ׳אט 4, הגדרות 6, דיבור 9, יציאה 0`, [0, 1, 2, 3, 4, 6, 9], { sec_wait: 6, allow_empty: true, empty_val: 'E' });
     // לא הקישו כלום בפעם הראשונה? אפשר פשוט לדבר
     const spoke = d === 'E' && silent === 0;
     if (spoke) d = '9';
@@ -2673,7 +2676,7 @@ async function handlerInner(call) {
     if (d === '0') {
       return call.id_list_message([T('להתראות'), { type: 'go_to_folder', data: 'hangup' }]);
     }
-    const fn = { 1: mailMode, 2: mailBriefMode, 3: chatMode, 4: chatGoogleMode, 5: webMode, 6: personalMode }[d];
+    const fn = { 1: mailMode, 2: mailBriefMode, 3: chatMode, 4: chatGoogleMode, 6: personalMode }[d];
     if (!fn) continue;
     try {
       await fn(call);
