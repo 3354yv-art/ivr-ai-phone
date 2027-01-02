@@ -18,4 +18,6 @@ for (const [e, kind] of [['GROQ_API_KEY', 'groq'], ['GEMINI_API_KEY', 'gemini'],
   if (n) byKind[`${kind}_env`] = n;
 }
 const u = j('users.json') || {};
-console.log(`STATUS owner_phone=${owner ? 'set' : 'none'} owner_email=${env.OWNER_EMAIL ? 'set' : 'none'} keys=${JSON.stringify(byKind)} google_connected=${Object.values(u).filter((x) => x?.gs?.secret).length} gs_webapp=${env.GS_WEBAPP ? 'set' : 'none'} yemot_tokens=${String(env.YEMOT_TOKEN || '').split(',').filter(Boolean).length}`);
+const oe = String(env.OWNER_EMAIL || '').toLowerCase().split(/[\s,]+/).filter(Boolean);
+const ownerConnected = Object.values(u).some((x) => x?.gs?.secret && oe.includes(String(x.gs.email || '').toLowerCase()));
+console.log(`STATUS owner_phone=${owner ? 'set' : 'none'} owner_email=${env.OWNER_EMAIL ? 'set' : 'none'} keys=${JSON.stringify(byKind)} google_connected=${Object.values(u).filter((x) => x?.gs?.secret).length} owner_google_connected=${ownerConnected ? 'yes' : 'no'} gs_webapp=${env.GS_WEBAPP ? 'set' : 'none'} yemot_tokens=${String(env.YEMOT_TOKEN || '').split(',').filter(Boolean).length}`);
