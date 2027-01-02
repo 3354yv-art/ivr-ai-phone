@@ -439,6 +439,16 @@ check('התאמה אישית: נשמר מהאיזור האישי ומ"תזכור
   check('דף חיבור גוגל: קוד שגוי נדחה, והחיבור ממתין בלי להתנתק', !!wrong.error && !!ln.token && !poll.error && !users2.getGScript('0507654321'));
   const W = await drive('callWeb', ['1', '2', '0'], '0507654321');
   check('דף חיבור גוגל: בשיחה הבאה מאשרים בהקשה 1 והחשבון מחובר', said(W.transcript, 'חובר מהאתר') && users2.getGScript('0507654321')?.email === 'web@gmail.com' && W.used === W.total && ended(W.transcript));
+  {
+    const { roleOf } = await import('../src/admin.js');
+    const before = roleOf('0507654321');
+    process.env.OWNER_EMAIL = 'Web@gmail.com';
+    const after = roleOf('0507654321');
+    process.env.OWNER_EMAIL = 'other@gmail.com';
+    const other = roleOf('0507654321');
+    delete process.env.OWNER_EMAIL;
+    check('מנהל הקו מזוהה לפי חשבון הגוגל שחיבר (OWNER_EMAIL)', before === null && after === 'owner' && other === null);
+  }
   const W2 = await drive('callWeb2', ['0'], '0507654321');
   check('דף חיבור גוגל: אחרי האישור לא שואלים שוב', !said(W2.transcript, 'חובר מהאתר'));
   users2.removeGScript('0507654321');

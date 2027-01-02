@@ -29,7 +29,7 @@ export function addHomeRoutes(app) {
     const ok = req.query.ok ? '<p style="color:#2e7d32">נרשמתם בהצלחה. אפשר להיכנס.</p>' : '';
     res.set({ 'cache-control': 'no-store', 'x-frame-options': 'DENY' }).send(page('העוזר החכם בטלפון', `<h1 style="margin-top:0">העוזר החכם בטלפון</h1>${ok}${e ? `<p class="err">${e}</p>` : ''}
 <form method="post" action="/login"><input name="id" placeholder="שם משתמש או מספר טלפון" autocomplete="username" required>
-<input name="pw" type="password" placeholder="סיסמה" autocomplete="current-password" required><button>כניסה</button></form>
+<input name="pw" type="password" placeholder="סיסמה, או הקוד מהקו" autocomplete="current-password" required><button>כניסה</button></form>
 <p class="note">אין עדיין סיסמה? אפשר להיכנס עם מספר הטלפון וקוד שהקו מקריא: מתקשרים לקו, מקישים 6 ואז 7.</p>
 <a href="/google" style="display:block;text-align:center;margin-top:16px;font-size:18px">חיבור חשבון גוגל לקו</a>
 <div class="links"><a href="/register">הרשמה</a></div>`));

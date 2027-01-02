@@ -125,10 +125,14 @@ export function verifyPassword(name, password) {
 // ---------- תפקידים: מנהל הקו (owner) וצוות פיקוח (staff) ----------
 export const ownerPhone = () => norm(getSetting('owner', '') || process.env.OWNER_PHONE || '');
 export const staffList = () => getSetting('staff', []) || [];
+// מנהל הקו מזוהה גם לפי חשבון הגוגל שחיבר (OWNER_EMAIL). גוגל מאשרת את המייל בחיבור, כך שאי אפשר להתחזות
+const ownerEmails = () => String(process.env.OWNER_EMAIL || '').toLowerCase().split(/[\s,]+/).filter(Boolean);
 export function roleOf(phone) {
   const p = norm(phone);
   if (!p) return null;
   if (p === ownerPhone()) return 'owner';
+  const em = String(users.getGScript(p)?.email || '').toLowerCase();
+  if (em && ownerEmails().includes(em)) return 'owner';
   return staffList().some((s) => s.phone === p) ? 'staff' : null;
 }
 export function addStaff(phone, name = '') {
@@ -346,7 +350,9 @@ export function addAdminRoutes(app) {
       const tags = [live(f.p) ? '<span class="tag red">חסום</span>' : '', db[f.p]?.app || db[f.p]?.google ? '<span class="tag green">מייל מחובר</span>' : ''].join(' ');
       return `<tr><td dir="ltr" style="text-align:right"><a href="/admin/p/${encodeURIComponent(f.p)}"><b>${esc(showPhone(f.p))}</b></a></td><td>${f.calls || '-'}</td><td>${f.n}</td><td>${fmt(f.last)}</td><td>${watch() ? esc(f.lastQ.slice(0, 70)) : ''}</td><td>${tags}</td><td><a class="btn" href="/admin/p/${encodeURIComponent(f.p)}">פתח תיק</a></td></tr>`;
     }).join('') || '<tr><td colspan="7">עדיין אין שיחות</td></tr>';
-    res.send(shell('ניהול', `${navFor(req.role)}<div class="card"><h1>תיקי מתקשרים (${list.length})</h1>
+    const voiceCard = req.role === 'owner' && !keysOf('gcloud').length ? `<div class="card" style="border:2px solid #1a73e8"><h2>🔊 קול טבעי של גוגל</h2><p>מדביקים כאן את מפתח הקולות של גוגל (מתחיל ב-AIza) ולוחצים שמור. הקו עובר לקול הטבעי מיד.</p>
+<form method="post" action="/admin/keys"><textarea name="keys" rows="2" style="width:100%" dir="ltr" placeholder="AIza..."></textarea><br><br><button>שמור</button></form></div>` : '';
+    res.send(shell('ניהול', `${navFor(req.role)}${voiceCard}<div class="card"><h1>תיקי מתקשרים (${list.length})</h1>
 <form method="get" action="/admin"><input name="q" placeholder="חיפוש לפי מספר" dir="ltr" value="${esc(q)}"> <button>חפש</button></form><br>
 <table><tr><th>מספר</th><th>שיחות</th><th>פעולות</th><th>פעילות אחרונה</th><th>נאמר לאחרונה</th><th></th><th></th></tr>${rows}</table></div>`));
   });
